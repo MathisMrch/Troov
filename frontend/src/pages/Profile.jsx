@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { followUser, getUser, getUserFavorites, getUserListings, unfollowUser } from '../api/users';
 import Avatar from '../components/Avatar';
+import EditProfileModal from '../components/EditProfileModal';
 import ListingGrid from '../components/ListingGrid';
 import Spinner from '../components/Spinner';
 import { useAuth } from '../context/AuthContext';
@@ -30,6 +31,7 @@ export default function Profile() {
   const [tab, setTab] = useState('listings');
   const [notFound, setNotFound] = useState(false);
   const [followPending, setFollowPending] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   const isMe = me?._id === id;
 
@@ -56,6 +58,12 @@ export default function Profile() {
     } finally {
       setFollowPending(false);
     }
+  };
+
+  // PATCH /users/me ne renvoie pas les compteurs : on les conserve
+  const handleSaved = (updated) => {
+    setProfile((current) => ({ ...current, ...updated }));
+    setEditing(false);
   };
 
   if (notFound) return <NotFound />;
@@ -85,7 +93,7 @@ export default function Profile() {
               </div>
 
               {isMe ? (
-                <button type="button" className="btn-secondary" disabled title="Bientôt disponible">
+                <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
                   Modifier le profil
                 </button>
               ) : (
@@ -149,6 +157,10 @@ export default function Profile() {
           <Spinner />
         )}
       </section>
+
+      {editing && (
+        <EditProfileModal profile={profile} onClose={() => setEditing(false)} onSaved={handleSaved} />
+      )}
     </div>
   );
 }
