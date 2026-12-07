@@ -16,6 +16,7 @@ from app.utils import best_effort, now, to_oid
 router = APIRouter(prefix="/listings", tags=["listings"])
 
 SORTS = {
+    "relevance": [("createdAt", -1), ("_id", -1)],
     "recent": [("createdAt", -1), ("_id", -1)],
     "price_asc": [("price", 1), ("_id", -1)],
     "price_desc": [("price", -1), ("_id", -1)],
@@ -48,19 +49,7 @@ def _check_owner(doc: dict, user: dict):
         raise HTTPException(403, "Vous n'êtes pas le vendeur de cette annonce")
 
 
-@router.get("/categories")
-def get_categories():
-    categories = db.categories.find().sort("_id", 1)
-    resultat = []
-    for cat in categories:
-        resultat.append({
-            "id": cat["_id"],
-            "name": cat["name"],
-            "slug": cat.get("slug", ""),
-        })
-    return resultat
-
-
+# route pour recuperer la liste des marques dans mongodb
 @router.get("/brands")
 def get_brands():
     brands = db.brands.find().sort("name", 1)
@@ -73,7 +62,7 @@ def get_brands():
         })
     return resultat
 
-
+# route pour recuperer la liste des etats dans mongodb
 @router.get("/conditions")
 def get_conditions():
     conditions = db.conditions.find().sort("_id", 1)
@@ -81,73 +70,48 @@ def get_conditions():
     for cond in conditions:
         resultat.append({
             "id": cond["_id"],
-            "name": cond["name"],
+            "name": cond.get("label", ""),
             "slug": cond.get("slug", ""),
         })
     return resultat
 
-
-@router.get("", response_model=list[ListingOut], response_model_exclude_none=True)
-def get_listings(
+# route de recherche avec tous les filtres combines
+@router.get("/search", response_model=list[ListingOut], response_model_exclude_none=True)
+def search_listings(
     q: Optional[str] = Query(None),
-    category_id: Optional[int] = Query(None),
-    brand_id: Optional[int] = Query(None),
-    condition_id: Optional[int] = Query(None),
-    min_price: Optional[float] = Query(None, ge=0),
-    max_price: Optional[float] = Query(None, ge=0),
+    category: Optional[int] = Query(None),
+    brand: Optional[int] = Query(None),
+    condition: Optional[int] = Query(None),
+    minPrice: Optional[float] = Query(None, ge=0),
+    maxPrice: Optional[float] = Query(None, ge=0),
     city: Optional[str] = Query(None),
-    sort: Literal["recent", "price_asc", "price_desc"] = Query("recent"),
-    limit: int = Query(12, ge=1, le=100),
+    sort: Literal["relevance", "recent", "price_asc", "price_desc"] = Query("recent"),
+    limit: int = Query(60, ge=1, le=100),
     skip: int = Query(0, ge=0),
 ):
     filtre = {"status": "active"}
-    ids_produits = None
 
-    if category_id is not None:
-        requete_cat = """
-        MATCH (p:Product {status: 'active'})-[:IN_CATEGORY]->(:Category {id: $cat_id})
+    # requete cypher sur neo4j pour trouver les produits selon la categorie ou la marque
+    if category is not None or brand is not None:
+        requete_cypher = """
+        MATCH (p:Product {status: 'active'})
+        WHERE ($cat_id IS NULL OR EXISTS { (p)-[:IN_CATEGORY]->(:Category {id: $cat_id}) })
+          AND ($brand_id IS NULL OR EXISTS { (p)-[:HAS_BRAND]->(:Brand {id: $brand_id}) })
         RETURN p.id AS id
         """
-        lignes = neo4j_db.run(requete_cat, cat_id=category_id)
+        lignes = neo4j_db.run(requete_cypher, cat_id=category, brand_id=brand)
 
-        ids_cat = []
+        # on transforme les id en objectid pour pouvoir chercher dans mongodb
+        ids_produits = []
         for ligne in lignes:
-            ids_cat.append(ObjectId(ligne["id"]))
+            ids_produits.append(ObjectId(ligne["id"]))
 
-        if len(ids_cat) == 0:
+        if len(ids_produits) == 0:
             return []
 
-        ids_produits = ids_cat
-
-    if brand_id is not None:
-        requete_brand = """
-        MATCH (p:Product {status: 'active'})-[:HAS_BRAND]->(:Brand {id: $brand_id})
-        RETURN p.id AS id
-        """
-        lignes = neo4j_db.run(requete_brand, brand_id=brand_id)
-
-        ids_brand = []
-        for ligne in lignes:
-            ids_brand.append(ObjectId(ligne["id"]))
-
-        if len(ids_brand) == 0:
-            return []
-
-        if ids_produits is None:
-            ids_produits = ids_brand
-        else:
-            ids_communs = []
-            for pid in ids_produits:
-                if pid in ids_brand:
-                    ids_communs.append(pid)
-            ids_produits = ids_communs
-
-            if len(ids_produits) == 0:
-                return []
-
-    if ids_produits is not None:
         filtre["_id"] = {"$in": ids_produits}
 
+    # filtre mongodb pour chercher le mot cle dans le titre ou la description
     if q is not None and q.strip() != "":
         mot = re.escape(q.strip())
         filtre["$or"] = [
@@ -155,22 +119,40 @@ def get_listings(
             {"description": {"$regex": mot, "$options": "i"}},
         ]
 
-    if min_price is not None or max_price is not None:
+    # filtre mongodb pour la fourchette de prix
+    if minPrice is not None or maxPrice is not None:
         filtre["price"] = {}
-        if min_price is not None:
-            filtre["price"]["$gte"] = _dec(min_price)
-        if max_price is not None:
-            filtre["price"]["$lte"] = _dec(max_price)
+        if minPrice is not None:
+            filtre["price"]["$gte"] = _dec(minPrice)
+        if maxPrice is not None:
+            filtre["price"]["$lte"] = _dec(maxPrice)
 
-    if condition_id is not None:
-        filtre["conditionId"] = condition_id
+    # filtre mongodb pour l etat de l annonce
+    if condition is not None:
+        filtre["conditionId"] = condition
 
+    # filtre mongodb pour la ville
     if city is not None and city.strip() != "":
         ville = re.escape(city.strip())
         filtre["location.city"] = {"$regex": ville, "$options": "i"}
 
-    docs = (db.listings.find(filtre)
-            .sort(SORTS[sort])
+    # execution de la requete mongodb avec le tri et la limite de resultats
+    docs = (
+        db.listings.find(filtre)
+        .sort(SORTS[sort])
+        .skip(skip)
+        .limit(limit)
+    )
+    return listings_out(list(docs))
+
+
+@router.get("", response_model=list[ListingOut], response_model_exclude_none=True)
+def get_listings(
+    limit: int = Query(12, ge=1, le=100),
+    skip: int = Query(0, ge=0),
+):
+    docs = (db.listings.find({"status": "active"})
+            .sort(SORTS["recent"])
             .skip(skip)
             .limit(limit))
     return listings_out(list(docs))
