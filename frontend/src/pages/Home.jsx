@@ -42,11 +42,11 @@ function Hero() {
 
 export default function Home() {
   const { user } = useAuth();
-  const [recent, setRecent] = useState(null);
+  const [all, setAll] = useState(null);
   const [recommended, setRecommended] = useState(null);
 
   useEffect(() => {
-    getRecentListings().then(setRecent).catch(() => setRecent([]));
+    getRecentListings(100).then(setAll).catch(() => setAll([]));
   }, []);
 
   useEffect(() => {
@@ -68,24 +68,18 @@ export default function Home() {
         <Hero />
       )}
 
-      {user && (
+      {/* Section masquée tant que rien n'est chargé ou si aucune recommandation */}
+      {user && recommended?.length > 0 && (
         <Section
           title="Recommandé pour vous"
-          subtitle="D’après vos centres d’intérêt et les vendeurs que vous suivez"
+          subtitle="D’après vos centres d’intérêt, vos favoris et les vendeurs que vous suivez"
         >
-          {recommended ? (
-            <ListingGrid
-              listings={recommended}
-              emptyMessage="Suivez des vendeurs ou ajoutez des centres d’intérêt pour recevoir des recommandations."
-            />
-          ) : (
-            <Spinner />
-          )}
+          <ListingGrid listings={recommended} />
         </Section>
       )}
 
-      <Section title="Annonces récentes">
-        {recent ? <ListingGrid listings={recent} /> : <Spinner />}
+      <Section title="Toutes les annonces" subtitle="Les plus récentes en premier">
+        {all ? <ListingGrid listings={all} /> : <Spinner />}
       </Section>
     </div>
   );
