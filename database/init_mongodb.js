@@ -1,7 +1,18 @@
 // =============================================================================
 // init_mongodb.js : initialisation MongoDB
 // Collections : users, categories, conditions, brands, listings (+ counters)
-// Exécution : mongosh "mongodb://localhost:27017" init_mongodb.js
+// Base cible : WebData
+//
+// MongoDB tourne avec l'authentification (compte root défini dans .env) :
+// le script doit donc être lancé avec ces identifiants, depuis la racine du projet.
+//
+//   docker compose cp database/init_mongodb.js mongo:/tmp/init_mongodb.js
+//   docker compose exec mongo sh -c 'mongosh -u $MONGO_INITDB_ROOT_USERNAME -p $MONGO_INITDB_ROOT_PASSWORD --authenticationDatabase admin /tmp/init_mongodb.js'
+//
+// (commandes sur une seule ligne, sans guillemets internes : valables dans
+//  PowerShell comme dans bash)
+//
+// Comptes de test : marie_75 / lucas_37 / sofia_44 @example.com, mot de passe Password123!
 //
 // Le champ `id` du DBML correspond au champ `_id` de MongoDB.
 // Mettre SEED = false pour créer uniquement la structure (collections,
@@ -9,7 +20,7 @@
 // =============================================================================
 
 const SEED = true;
-const database = db.getSiblingDB("vinted_clone"); // même nom que MONGO_DB côté backend
+const database = db.getSiblingDB("WebData"); // doit être identique à MONGO_DB côté backend (config.py)
 
 const I = NumberInt;      // entiers 32 bits (ids de categories, brands, conditions)
 const D = NumberDecimal;  // decimal (price)

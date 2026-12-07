@@ -23,6 +23,11 @@ export async function getUser(id) {
   return request(`/users/${id}`);
 }
 
+// PATCH /users/me  ->  utilisateur mis à jour (uniquement les champs modifiés)
+export async function updateMe(changes) {
+  return request('/users/me', { method: 'PATCH', body: changes });
+}
+
 // GET /users/{id}/listings  ->  annonces publiées (relation SELLS)
 export async function getUserListings(id) {
   if (USE_MOCK) {

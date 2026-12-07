@@ -1,14 +1,18 @@
 """GET /users/{id}, /users/{id}/listings, /users/{id}/favorites, POST|DELETE /users/{id}/follow"""
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from app.db.mongo import db
 from app.db.neo4j_db import run as cypher
+from app.db.redis_db import r
+from app.routers.auth import W_PREFERENCE, resolve_categories
 from app.schemas.listing import ListingOut
-from app.schemas.user import UserProfile
+from app.schemas.user import UserOut, UserProfile, UserUpdate
 from app.security import get_current_user, get_optional_user
 from app.serializers import listings_out, user_out
-from app.utils import to_oid
+from app.utils import best_effort, to_oid
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -25,6 +29,7 @@ MERGE (a)-[r:FOLLOWS]->(b) ON CREATE SET r.followedAt = datetime()
 """
 UNFOLLOW_Q = "MATCH (:User {id: $a})-[r:FOLLOWS]->(:User {id: $b}) DELETE r"
 LIKED_Q = "MATCH (:User {id: $id})-[:LIKES]->(p:Product) RETURN p.id AS id"
+RENAME_Q = "MERGE (u:User {id: $id}) SET u.username = $username"
 
 
 def get_user_or_404(user_id: str) -> dict:
@@ -33,6 +38,63 @@ def get_user_or_404(user_id: str) -> dict:
     if not doc:
         raise HTTPException(404, "Utilisateur introuvable")
     return doc
+
+def sync_interests(user_id: str, added: set, removed: set):
+    """Aligne les poids Redis sur les centres d'intérêt modifiés et invalide le cache de recommandations."""
+    key = f"user:{user_id}:interest:category"
+    for cid in added:
+        r.zincrby(key, W_PREFERENCE, cid)
+    for cid in removed:
+        if r.zincrby(key, -W_PREFERENCE, cid) <= 0:
+            r.zrem(key, cid)
+    r.delete(f"reco:user:{user_id}")
+
+
+@router.patch("/me", response_model=UserOut, response_model_exclude_none=True)
+def update_me(body: UserUpdate, me: dict = Depends(get_current_user)):
+    changes = body.model_dump(exclude_unset=True)
+    to_set, to_unset = {}, {}
+
+    for field in ("firstName", "lastName", "bio", "city"):
+        if field in changes:
+            if changes[field]:
+                to_set[field] = changes[field]
+            else:
+                to_unset[field] = ""
+
+    username = changes.get("username")
+    username_changed = bool(username) and username != me["username"]
+    if username_changed:
+        if db.users.find_one({"username": username, "_id": {"$ne": me["_id"]}}, {"_id": 1}):
+            raise HTTPException(409, "Ce nom d’utilisateur est déjà pris")
+        to_set["username"] = username
+
+    old_prefs = me.get("preferences", [])
+    new_prefs = old_prefs
+    if "interests" in changes:
+        new_prefs = resolve_categories(changes["interests"] or [])
+        if new_prefs:
+            to_set["preferences"] = new_prefs
+        else:
+            to_unset["preferences"] = ""
+
+    update = {**({"$set": to_set} if to_set else {}), **({"$unset": to_unset} if to_unset else {})}
+    if not update:
+        return user_out(me, with_email=True)
+    try:
+        doc = db.users.find_one_and_update({"_id": me["_id"]}, update, return_document=ReturnDocument.AFTER)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Ce nom d’utilisateur est déjà pris")
+    if doc is None:
+        raise HTTPException(404, "Utilisateur introuvable")
+
+    # Projections secondaires : MongoDB reste la référence
+    if username_changed:
+        best_effort(cypher, RENAME_Q, id=str(me["_id"]), username=username)
+    added, removed = set(new_prefs) - set(old_prefs), set(old_prefs) - set(new_prefs)
+    if added or removed:
+        best_effort(sync_interests, str(me["_id"]), added, removed)
+    return user_out(doc, with_email=True)
 
 
 @router.get("/{user_id}", response_model=UserProfile, response_model_exclude_none=True)
