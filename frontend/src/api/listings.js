@@ -20,6 +20,11 @@ export async function getRecentListings(limit = 12) {
   return request(`/listings?limit=${limit}`);
 }
 
+// POST, Champs obligatoires : title, price, categoryId, brandId, conditionId
+export async function createListing(payload) {
+  return request('/listings', { method: 'POST', body: payload });
+}
+
 export async function getBrands() {
   if (USE_MOCK) {
     await mockDelay(100);

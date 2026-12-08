@@ -5,6 +5,7 @@ import Avatar from '../components/Avatar';
 import EditProfileModal from '../components/EditProfileModal';
 import ListingGrid from '../components/ListingGrid';
 import Spinner from '../components/Spinner';
+import CreateListingModal from '../components/CreateListingModal';
 import { useAuth } from '../context/AuthContext';
 import { displayName } from '../utils';
 import NotFound from './NotFound';
@@ -32,6 +33,7 @@ export default function Profile() {
   const [notFound, setNotFound] = useState(false);
   const [followPending, setFollowPending] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   const isMe = me?._id === id;
 
@@ -66,6 +68,13 @@ export default function Profile() {
     setEditing(false);
   };
 
+  const handleCreated = (listing) => {
+    setListings((current) => ({ ...current, listings: [listing, ...(current.listings ?? [])] }));
+    setProfile((current) => ({ ...current, listingsCount: current.listingsCount + 1 }));
+    setTab('listings');
+    setCreating(false);
+  };
+
   if (notFound) return <NotFound />;
   if (!profile) return <Spinner />;
 
@@ -93,9 +102,14 @@ export default function Profile() {
               </div>
 
               {isMe ? (
-                <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
-                  Modifier le profil
-                </button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button type="button" className="btn-primary" onClick={() => setCreating(true)}>
+                    Publier une annonce
+                  </button>
+                  <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
+                    Modifier le profil
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -161,6 +175,7 @@ export default function Profile() {
       {editing && (
         <EditProfileModal profile={profile} onClose={() => setEditing(false)} onSaved={handleSaved} />
       )}
+      {creating && <CreateListingModal onClose={() => setCreating(false)} onCreated={handleCreated} />}
     </div>
   );
 }
