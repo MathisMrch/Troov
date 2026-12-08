@@ -141,3 +141,136 @@ def unfollow_user(user_id: str, me: dict = Depends(get_current_user)):
     target = get_user_or_404(user_id)
     cypher(UNFOLLOW_Q, a=str(me["_id"]), b=str(target["_id"]))
     return Response(status_code=204)
+
+W_LIKE = 5
+
+ADD_FAVORITE_Q = """ MATCH (u:User {id: $userId})
+MATCH (p:Product {id: $productId})
+MERGE (u)-[r:LIKES]->(p)
+ON CREATE SET r.likedAt = datetime()
+RETURN p.id AS id
+"""
+
+REMOVE_FAVORITE_Q = """ MATCH (u:User {id: $userId})-[r:LIKES]->(p:Product {id: $productId})
+DELETE r"""
+
+def get_product_or_404(product_id: str) -> dict:
+    oid = to_oid(product_id)
+
+    doc = db.listings.find_one({
+        "_id": oid,
+        "status": "active"
+    }) if oid else None
+
+    if not doc:
+        raise HTTPException(404, "Annonce introuvable")
+
+    return doc
+
+@router.post("/me/favorites/{product_id}", status_code=204)
+def add_favorite(
+    product_id: str,
+    me: dict = Depends(get_current_user)
+):
+    product = get_product_or_404(product_id)
+
+    uid = str(me["_id"])
+    pid = str(product["_id"])
+
+    # 1. Ajouter le favori dans Neo4j
+    result = cypher(
+        ADD_FAVORITE_Q,
+        userId=uid,
+        productId=pid
+    )
+
+    if not result:
+        raise HTTPException(
+            409, "Utilisateur ou produit absent de Neo4j"
+        )
+
+    # 2. Ajouter le favori dans Redis
+    added = r.sadd(f"user:{uid}:likes", pid)
+
+    # 3. Mettre à jour les scores uniquement
+    # si le favori est nouveau dans Redis
+    if added:
+        r.incr(f"listing:{pid}:likes_count")
+
+        r.zincrby(
+            f"user:{uid}:interest:category",
+            W_LIKE,
+            product["categoryId"]
+        )
+
+        r.zincrby(
+            f"user:{uid}:interest:brand",
+            W_LIKE,
+            product["brandId"]
+        )
+
+        # Invalider le cache des recommandations
+        r.delete(f"reco:user:{uid}")
+
+    return Response(status_code=204)
+
+@router.delete("/me/favorites/{product_id}", status_code=204)
+def remove_favorite(
+    product_id: str,
+    me: dict = Depends(get_current_user)
+):
+    oid = to_oid(product_id)
+
+    if not oid:
+        raise HTTPException(400, "Identifiant invalide")
+
+    uid = str(me["_id"])
+    pid = str(oid)
+
+    product = db.listings.find_one({"_id": oid})
+
+    # 1. Supprimer la relation dans Neo4j
+    cypher(
+        REMOVE_FAVORITE_Q,
+        userId=uid,
+        productId=pid
+    )
+
+    # 2. Supprimer le favori dans Redis
+    removed = r.srem(f"user:{uid}:likes", pid)
+
+    # 3. Mettre à jour les scores
+    if removed:
+        count = int(
+            r.get(f"listing:{pid}:likes_count") or 0
+        )
+
+        if count > 0:
+            r.decr(f"listing:{pid}:likes_count")
+
+        if product:
+            category_key = f"user:{uid}:interest:category"
+            brand_key = f"user:{uid}:interest:brand"
+
+            # Diminuer le score de la catégorie
+            r.zincrby(
+                category_key,
+                -W_LIKE,
+             product["categoryId"]
+            )
+
+            # Diminuer le score de la marque
+            r.zincrby(
+            brand_key,
+                -W_LIKE,
+                product["brandId"]
+            )
+
+            # Supprimer les intérêts dont le score est nul ou négatif
+            r.zremrangebyscore(category_key, "-inf", 0)
+            r.zremrangebyscore(brand_key, "-inf", 0)
+
+        # Invalider le cache des recommandations
+        r.delete(f"reco:user:{uid}")
+
+    return Response(status_code=204)

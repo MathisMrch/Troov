@@ -4,6 +4,7 @@ import { getRecentListings, getRecommendations } from '../api/listings';
 import ListingGrid from '../components/ListingGrid';
 import Spinner from '../components/Spinner';
 import { useAuth } from '../context/AuthContext';
+import { useFavorites } from '../context/FavoritesContext';
 import { displayName } from '../utils';
 
 function Section({ title, subtitle, children }) {
@@ -42,6 +43,7 @@ function Hero() {
 
 export default function Home() {
   const { user } = useAuth();
+   const { favorites } = useFavorites();
   const [recent, setRecent] = useState(null);
   const [recommended, setRecommended] = useState(null);
 
@@ -49,13 +51,26 @@ export default function Home() {
     getRecentListings().then(setRecent).catch(() => setRecent([]));
   }, []);
 
-  useEffect(() => {
-    if (!user) {
-      setRecommended(null);
-      return;
-    }
-    getRecommendations().then(setRecommended).catch(() => setRecommended([]));
-  }, [user]);
+ useEffect(() => {
+  let cancelled = false;
+
+  if (!user) {
+    setRecommended(null);
+    return;
+  }
+
+  getRecommendations()
+    .then((data) => {
+      if (!cancelled) setRecommended(data);
+    })
+    .catch(() => {
+      if (!cancelled) setRecommended([]);
+    });
+
+  return () => {
+    cancelled = true;
+  };
+}, [user, favorites]);
 
   return (
     <div className="space-y-12">
