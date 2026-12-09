@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { tokenStorage } from '../api/client';
 import { getRecentListings, getRecommendations } from '../api/listings';
@@ -8,9 +8,11 @@ import { useAuth } from '../context/AuthContext';
 import { useFavorites } from '../context/FavoritesContext';
 import { displayName } from '../utils';
 
-function Section({ title, subtitle, children }) {
+const PAGE_SIZE = 12;
+
+function Section({ title, subtitle, children, sectionRef }) {
   return (
-    <section className="space-y-4">
+    <section ref={sectionRef} className="scroll-mt-6 space-y-4">
       <div>
         <h2 className="text-xl font-semibold text-slate-900">{title}</h2>
         {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
@@ -71,6 +73,12 @@ export default function Home() {
   }, [token, favorites]);
 
   const loadingPage = home === null;
+
+  const handlePageChange = (nextPage) => {
+    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
+    setPage(nextPage);
+    recentSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="space-y-12">

@@ -49,6 +49,7 @@ def listings_out(docs: list[dict]) -> list[dict]:
             "seller": {"_id": str(seller["_id"]), "username": seller["username"]} if seller else None,
             "city": d.get("location", {}).get("city", ""),
             "images": d.get("images", []),
+            "status": d["status"],
             "createdAt": d["createdAt"],
         })
     return out
