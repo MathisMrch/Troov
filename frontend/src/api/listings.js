@@ -44,7 +44,7 @@ export async function getBrands() {
     await mockDelay(100);
     return db.brands ?? [];
   }
-  return request('/listings/brands', { auth: false });
+  return request('/brands', { auth: false });
 }
 
 export async function getConditions() {
@@ -52,7 +52,7 @@ export async function getConditions() {
     await mockDelay(100);
     return db.conditions ?? [];
   }
-  return request('/listings/conditions', { auth: false });
+  return request('/conditions', { auth: false });
 }
 
 export async function getRecommendations(limit = 4) {
