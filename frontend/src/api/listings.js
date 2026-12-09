@@ -29,23 +29,10 @@ export async function getRecentListings(arg = {}) {
     const start = (page - 1) * limit;
     const items = visibleListings.slice(start, start + limit).map(withSeller);
 
-    return { items, total, totalPages };
+    return items;
   }
 
-  const params = new URLSearchParams({
-    page: String(page),
-    limit: String(limit),
-  });
-  const res = await request(`/listings?${params}`);
-
-  if (Array.isArray(res)) {
-    return {
-      items: res,
-      total: null,
-      totalPages: res.length === limit ? page + 1 : page,
-    };
-  }
-  return res;
+  return request(`/listings?page=${page}&limit=${limit}`);
 }
 
 // GET /recommendations  ->  annonces recommandées pour l'utilisateur connecté
