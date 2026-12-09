@@ -1,11 +1,12 @@
-"""Annonces :  CRUD + recherche """
+"""Annonces : CRUD + recherche"""
 import re
-from typing import Literal
+from typing import Literal, Optional
 
-from bson import Decimal128
+from bson import Decimal128, ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app import graph_sync
+from app.db import neo4j_db
 from app.db.mongo import db
 from app.schemas.listing import ListingOut, ListingCreate, ListingUpdate
 from app.security import get_current_user
@@ -15,6 +16,7 @@ from app.utils import best_effort, now, to_oid
 router = APIRouter(prefix="/listings", tags=["listings"])
 
 SORTS = {
+    "relevance": [("createdAt", -1), ("_id", -1)],
     "recent": [("createdAt", -1), ("_id", -1)],
     "price_asc": [("price", 1), ("_id", -1)],
     "price_desc": [("price", -1), ("_id", -1)],
@@ -45,6 +47,103 @@ def _get_or_404(listing_id: str) -> dict:
 def _check_owner(doc: dict, user: dict):
     if doc["sellerId"] != user["_id"]:
         raise HTTPException(403, "Vous n'êtes pas le vendeur de cette annonce")
+
+
+# route pour recuperer la liste des marques dans mongodb
+@router.get("/brands")
+def get_brands():
+    brands = db.brands.find().sort("name", 1)
+    resultat = []
+    for brand in brands:
+        resultat.append({
+            "id": brand["_id"],
+            "name": brand["name"],
+            "slug": brand.get("slug", ""),
+        })
+    return resultat
+
+# route pour recuperer la liste des etats dans mongodb
+@router.get("/conditions")
+def get_conditions():
+    conditions = db.conditions.find().sort("_id", 1)
+    resultat = []
+    for cond in conditions:
+        resultat.append({
+            "id": cond["_id"],
+            "name": cond.get("label", ""),
+            "slug": cond.get("slug", ""),
+        })
+    return resultat
+
+# route de recherche avec tous les filtres combines
+@router.get("/search", response_model=list[ListingOut], response_model_exclude_none=True)
+def search_listings(
+    q: Optional[str] = Query(None),
+    category: Optional[int] = Query(None),
+    brand: Optional[int] = Query(None),
+    condition: Optional[int] = Query(None),
+    minPrice: Optional[float] = Query(None, ge=0),
+    maxPrice: Optional[float] = Query(None, ge=0),
+    city: Optional[str] = Query(None),
+    sort: Literal["relevance", "recent", "price_asc", "price_desc"] = Query("recent"),
+    limit: int = Query(60, ge=1, le=100),
+    skip: int = Query(0, ge=0),
+):
+    filtre = {"status": "active"}
+
+    # requete cypher sur neo4j pour trouver les produits selon la categorie ou la marque
+    if category is not None or brand is not None:
+        requete_cypher = """
+        MATCH (p:Product {status: 'active'})
+        WHERE ($cat_id IS NULL OR EXISTS { (p)-[:IN_CATEGORY]->(:Category {id: $cat_id}) })
+          AND ($brand_id IS NULL OR EXISTS { (p)-[:HAS_BRAND]->(:Brand {id: $brand_id}) })
+        RETURN p.id AS id
+        """
+        lignes = neo4j_db.run(requete_cypher, cat_id=category, brand_id=brand)
+
+        # on transforme les id en objectid pour pouvoir chercher dans mongodb
+        ids_produits = []
+        for ligne in lignes:
+            ids_produits.append(ObjectId(ligne["id"]))
+
+        if len(ids_produits) == 0:
+            return []
+
+        filtre["_id"] = {"$in": ids_produits}
+
+    # filtre mongodb pour chercher le mot cle dans le titre ou la description
+    if q is not None and q.strip() != "":
+        mot = re.escape(q.strip())
+        filtre["$or"] = [
+            {"title": {"$regex": mot, "$options": "i"}},
+            {"description": {"$regex": mot, "$options": "i"}},
+        ]
+
+    # filtre mongodb pour la fourchette de prix
+    if minPrice is not None or maxPrice is not None:
+        filtre["price"] = {}
+        if minPrice is not None:
+            filtre["price"]["$gte"] = _dec(minPrice)
+        if maxPrice is not None:
+            filtre["price"]["$lte"] = _dec(maxPrice)
+
+    # filtre mongodb pour l etat de l annonce
+    if condition is not None:
+        filtre["conditionId"] = condition
+
+    # filtre mongodb pour la ville
+    if city is not None and city.strip() != "":
+        ville = re.escape(city.strip())
+        filtre["location.city"] = {"$regex": ville, "$options": "i"}
+
+    # execution de la requete mongodb avec le tri et la limite de resultats
+    docs = (
+        db.listings.find(filtre)
+        .sort(SORTS[sort])
+        .skip(skip)
+        .limit(limit)
+    )
+    return listings_out(list(docs))
 
 
 @router.get("", response_model=list[ListingOut], response_model_exclude_none=True)

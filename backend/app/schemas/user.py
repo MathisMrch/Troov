@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class UserOut(BaseModel):
@@ -22,3 +22,15 @@ class UserProfile(UserOut):
     followingCount: int = 0
     listingsCount: int = 0
     isFollowing: bool = False
+
+
+class UserUpdate(BaseModel):
+    """Corps de PATCH /users/me : seuls les champs envoyés sont modifiés ("" ou [] supprime le champ)."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    username: Optional[str] = Field(None, min_length=3, max_length=30)
+    firstName: Optional[str] = Field(None, max_length=100)
+    lastName: Optional[str] = Field(None, max_length=100)
+    bio: Optional[str] = Field(None, max_length=500)
+    city: Optional[str] = Field(None, max_length=100)
+    interests: Optional[list[str | int]] = Field(None, max_length=50, description="Noms, slugs ou ids de catégories")

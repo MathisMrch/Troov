@@ -1,4 +1,7 @@
 """Point d'entrée de l'API (FastAPI)."""
+import threading
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +16,15 @@ from app.db.mongo import client as mongo_client
 from app.db.redis_db import r
 from app.routers import auth, categories, listings, recommendations, users, catalog
 
-app = FastAPI(title="API Troov")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Préchauffage Neo4j en arrière-plan : ne retarde pas le démarrage de l'API
+    threading.Thread(target=recommendations.warm_up_neo4j, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="API Troov", lifespan=lifespan)
 
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_methods=["*"], allow_headers=["*"])

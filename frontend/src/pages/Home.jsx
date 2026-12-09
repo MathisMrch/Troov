@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { tokenStorage } from '../api/client';
 import { getRecentListings, getRecommendations } from '../api/listings';
 import ListingGrid from '../components/ListingGrid';
-import Spinner from '../components/Spinner';
+import ListingGridSkeleton from '../components/ListingGridSkeleton';
 import { useAuth } from '../context/AuthContext';
+import { useFavorites } from '../context/FavoritesContext';
 import { displayName } from '../utils';
 
 const PAGE_SIZE = 12;
@@ -42,89 +44,35 @@ function Hero() {
   );
 }
 
-function Pagination({ page, totalPages, onPageChange, disabled }) {
-  if (totalPages <= 1) return null;
-
-  return (
-    <nav
-      aria-label="Pagination des annonces récentes"
-      className="flex items-center justify-between border-t border-slate-200 pt-4"
-    >
-      <button
-        type="button"
-        onClick={() => onPageChange(page - 1)}
-        disabled={disabled || page <= 1}
-        className="btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        Précédent
-      </button>
-
-      <span className="text-sm text-slate-600">
-        Page <strong className="font-semibold text-slate-900">{page}</strong> sur{' '}
-        <strong className="font-semibold text-slate-900">{totalPages}</strong>
-      </span>
-
-      <button
-        type="button"
-        onClick={() => onPageChange(page + 1)}
-        disabled={disabled || page >= totalPages}
-        className="btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        Suivant
-      </button>
-    </nav>
-  );
-}
+const RECO_COUNT = 4;
+const ALL_SKELETON_COUNT = 8; // cartes grisées de « Toutes les annonces » pendant le chargement
 
 export default function Home() {
-  const { user } = useAuth();
-  const [recent, setRecent] = useState(null);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loadingRecent, setLoadingRecent] = useState(true);
-  const [recommended, setRecommended] = useState(null);
+  
+  const { user, loading } = useAuth();
+  const { favorites } = useFavorites();
+  // Le token suffit pour lancer les recommandations : inutile d'attendre la réponse de /auth/me
+  const token = tokenStorage.get();
+  // null = en cours de chargement ; les deux sections s'affichent ensemble
+  const [home, setHome] = useState(null);
 
-  const recentSectionRef = useRef(null);
-
+  // Les deux requêtes partent en parallèle ; on attend les deux réponses avant d'afficher.
+  // Une erreur sur l'une n'empêche pas d'afficher l'autre.
   useEffect(() => {
-    let cancelled = false;
-    setLoadingRecent(true);
-
-    getRecentListings({ page, limit: PAGE_SIZE })
-      .then((payload) => {
-        if (cancelled) return;
-        const items = Array.isArray(payload) ? payload : (payload?.items ?? []);
-        const pages = Array.isArray(payload)
-          ? (payload.length === PAGE_SIZE ? page + 1 : page)
-          : (payload?.totalPages ?? 1);
-
-        setRecent(items);
-        setTotalPages(Math.max(1, pages));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRecent([]);
-          setTotalPages(1);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingRecent(false);
-      });
-
+    setHome(null);
+    let cancelled = false; // ignore une réponse arrivée après une déconnexion / un changement de compte
+    Promise.all([
+      getRecentListings(100).catch(() => []),
+      token ? getRecommendations(RECO_COUNT).catch(() => []) : [],
+    ]).then(([all, recommended]) => {
+      if (!cancelled) setHome({ all, recommended });
+    });
     return () => {
       cancelled = true;
     };
-  }, [page]);
+  }, [token, favorites]);
 
-  useEffect(() => {
-    if (!user) {
-      setRecommended(null);
-      return;
-    }
-    getRecommendations()
-      .then((res) => setRecommended(Array.isArray(res) ? res : (res?.items ?? [])))
-      .catch(() => setRecommended([]));
-  }, [user]);
+  const loadingPage = home === null;
 
   const handlePageChange = (nextPage) => {
     if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
@@ -140,38 +88,29 @@ export default function Home() {
           <p className="text-slate-500">Voici ce qui pourrait vous intéresser aujourd’hui.</p>
         </div>
       ) : (
-        <Hero />
+        !loading && <Hero />
       )}
 
-      {user && (
+      {/* Cartes grisées pendant le chargement, puis les recommandations ;
+          section masquée s'il n'y en a aucune */}
+      {token && (loadingPage || home.recommended.length > 0) && (
         <Section
           title="Recommandé pour vous"
-          subtitle="D’après vos centres d’intérêt et les vendeurs que vous suivez"
+          subtitle="D’après vos centres d’intérêt, vos favoris et les vendeurs que vous suivez"
         >
-          {recommended ? (
-            <ListingGrid
-              listings={recommended}
-              emptyMessage="Suivez des vendeurs ou ajoutez des centres d’intérêt pour recevoir des recommandations."
-            />
+          {loadingPage ? (
+            <ListingGridSkeleton count={RECO_COUNT} />
           ) : (
-            <Spinner />
+            <ListingGrid listings={home.recommended} />
           )}
         </Section>
       )}
 
-      <Section title="Annonces récentes" sectionRef={recentSectionRef}>
-        {recent ? (
-          <>
-            <ListingGrid listings={recent} />
-            <Pagination
-              page={page}
-              totalPages={totalPages}
-              onPageChange={handlePageChange}
-              disabled={loadingRecent}
-            />
-          </>
+      <Section title="Toutes les annonces" subtitle="Les plus récentes en premier">
+        {loadingPage ? (
+          <ListingGridSkeleton count={ALL_SKELETON_COUNT} />
         ) : (
-          <Spinner />
+          <ListingGrid listings={home.all} />
         )}
       </Section>
     </div>

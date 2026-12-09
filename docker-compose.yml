@@ -69,6 +69,7 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       MONGO_HOST: mongo
+      MONGO_DB: ${MONGO_DB:-WebData}
       MONGO_USER: ${MONGO_USER}
       MONGO_PASSWORD: ${MONGO_PASSWORD}
       NEO4J_URI: bolt://neo4j:7687
