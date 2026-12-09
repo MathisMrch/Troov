@@ -24,6 +24,7 @@ export default function Navbar() {
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">
               T.
             </span>
+
             <span className="text-lg font-semibold text-slate-900">Troov</span>
           </Link>
           <NavLink to="/" end className={(state) => `${navLinkClass(state)} hidden sm:inline`}>
@@ -35,6 +36,9 @@ export default function Navbar() {
 
         {user ? (
           <div className="flex items-center gap-3">
+            <Link to="/publier" className="btn-primary">
+              Publier
+            </Link>
             <Link
               to={`/profil/${user._id}`}
               className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-100"

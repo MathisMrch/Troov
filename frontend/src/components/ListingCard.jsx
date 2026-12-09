@@ -17,19 +17,49 @@ const formatPrice = (price) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(price);
 
 export default function ListingCard({ listing }) {
+  const isSold = listing.status === 'sold';
   const style = CATEGORY_STYLES[listing.category] ?? 'from-slate-100 to-slate-200 text-slate-600';
+  const image = listing.images?.find((src) => !src.includes('cdn.example.com'));
 
   return (
-    <article className="card flex flex-col overflow-hidden transition-shadow hover:shadow-md">
+    <article className="card relative flex flex-col overflow-hidden transition-shadow hover:shadow-md">
       {/* Emplacement de l'image, remplacée plus tard par listing.images[0] */}
-      <div className={`flex h-36 items-center justify-center bg-gradient-to-br ${style}`}>
-        <span className="text-sm font-semibold tracking-wide uppercase">{listing.category}</span>
-      </div>
+      {image ? (
+        <div className="relative h-36">
+          <img
+            src={image}
+            alt={listing.title}
+            className={`h-full w-full object-cover ${isSold ? 'opacity-60' : ''}`}
+          />
+          {isSold && (
+            <span className="absolute top-2.5 right-2.5 rounded-full bg-slate-900/85 px-2.5 py-0.5 text-xs font-semibold tracking-wide text-white uppercase shadow-sm">
+              Vendu
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className={`flex h-36 items-center justify-center bg-gradient-to-br ${style}`}>
+          <span className="text-sm font-semibold tracking-wide uppercase">{listing.category}</span>
+          {isSold && (
+            <span className="absolute top-2.5 right-2.5 rounded-full bg-slate-900/85 px-2.5 py-0.5 text-xs font-semibold tracking-wide text-white uppercase shadow-sm">
+              Vendu
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="flex items-start justify-between gap-3">
-          <h3 className="font-semibold text-slate-900">{listing.title}</h3>
-          <span className="shrink-0 font-semibold text-indigo-600">{formatPrice(listing.price)}</span>
+          <h3 className="font-semibold text-slate-900">
+            <Link
+              to={`/annonce/${listing._id}`}
+              className="after:absolute after:inset-0 hover:text-indigo-600"
+            >
+              {listing.title}
+            </Link></h3>
+          <span className={`shrink-0 font-semibold ${
+              isSold ? 'text-slate-400 line-through' : 'text-indigo-600'
+            }`}>{formatPrice(listing.price)}</span>
         </div>
         <p className="line-clamp-2 text-sm text-slate-600">{listing.description}</p>
 
@@ -42,7 +72,7 @@ export default function ListingCard({ listing }) {
         <div className="mt-auto flex items-center justify-between pt-2 text-xs text-slate-500">
           <span>{[listing.brand, listing.condition, listing.city].filter(Boolean).join(' · ')}</span>
           {listing.seller && (
-            <Link to={`/profil/${listing.seller._id}`} className="font-medium hover:text-indigo-600">
+            <Link to={`/profil/${listing.seller._id}`} className="relative z-10 font-medium hover:text-indigo-600">
               @{listing.seller.username}
             </Link>
           )}

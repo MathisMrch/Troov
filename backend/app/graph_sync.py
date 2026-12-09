@@ -38,8 +38,11 @@ def change_brand(listing_id: str, brand_id: int):
 
 def upsert_ref(label: str, ref_id: int, name: str, slug: str):
     # label vient du code (Category | Brand), jamais de l'utilisateur
-    run(f"MERGE (n:{label} {{id: $id}}) SET n.name = $name, n.slug = $slug",
-        id=ref_id, name=name, slug=slug)
+    if label == "Category":
+        run("MERGE (n:Category {id: $id}) SET n.name = $name, n.slug = $slug",
+            id=ref_id, name=name, slug=slug)
+    else:
+        run(f"MERGE (n:{label} {{id: $id}}) SET n.name = $name", id=ref_id, name=name)
 
 
 def delete_ref(label: str, ref_id: int):

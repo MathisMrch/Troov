@@ -11,7 +11,7 @@ from app.config import settings
 from app.db import neo4j_db
 from app.db.mongo import client as mongo_client
 from app.db.redis_db import r
-from app.routers import auth, categories, listings, recommendations, users
+from app.routers import auth, categories, listings, recommendations, users, catalog
 
 app = FastAPI(title="API Troov")
 
@@ -43,3 +43,7 @@ def health():
 
 for module in (auth, users, listings, categories, recommendations):
     app.include_router(module.router)
+
+app.include_router(catalog.categories_router)
+app.include_router(catalog.brands_router)
+app.include_router(catalog.conditions_router)

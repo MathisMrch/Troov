@@ -1,6 +1,6 @@
 // Annonces et recommandations — routes FastAPI : /listings, /recommendations
 
-import { USE_MOCK, mockDelay, request, tokenStorage } from './client';
+import { ApiError, USE_MOCK, mockDelay, request, tokenStorage } from './client';
 import { db, userIdFromToken } from './mock/db';
 import { rank } from './mock/search';
 
@@ -10,15 +10,42 @@ const withSeller = (listing) => {
 };
 
 // GET /listings?limit=  ->  annonces les plus récentes
-export async function getRecentListings(limit = 12) {
+export async function getRecentListings(arg = {}) {
+  const { page = 1, limit = 12 } = typeof arg === 'number' ? { limit: arg } : arg;
+
   if (USE_MOCK) {
     await mockDelay();
-    return [...db.listings]
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, limit)
-      .map(withSeller);
+    const visibleListings = [...db.listings]
+      .filter((l) => l.status !== 'deleted')
+      .sort((a, b) => {
+        const aSold = a.status === 'sold' ? 1 : 0;
+        const bSold = b.status === 'sold' ? 1 : 0;
+        if (aSold !== bSold) return aSold - bSold;
+        return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+      });
+
+    const total = visibleListings.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const start = (page - 1) * limit;
+    const items = visibleListings.slice(start, start + limit).map(withSeller);
+
+    return { items, total, totalPages };
   }
-  return request(`/listings?limit=${limit}`);
+
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  const res = await request(`/listings?${params}`);
+
+  if (Array.isArray(res)) {
+    return {
+      items: res,
+      total: null,
+      totalPages: res.length === limit ? page + 1 : page,
+    };
+  }
+  return res;
 }
 
 // GET /recommendations  ->  annonces recommandées pour l'utilisateur connecté
@@ -77,3 +104,52 @@ export async function searchListings({ q = '', category, minPrice, maxPrice, sor
   }
   return request(`/listings/search?${params}`);
 }
+
+// GET /listings/{id}
+export async function getListing(id) {
+  if (USE_MOCK) {
+    await mockDelay();
+    const listing = db.listings.find((l) => l._id === id);
+    if (!listing) throw new ApiError('Annonce introuvable', 404);
+    return withSeller(listing);
+  }
+  return request(`/listings/${id}`);
+}
+
+// PATCH /listings/{id}  (vendeur uniquement)
+export async function updateListing(id, changes) {
+  if (USE_MOCK) {
+    await mockDelay();
+    const listing = db.listings.find((l) => l._id === id);
+    if (!listing) throw new ApiError('Annonce introuvable', 404);
+    if (listing.sellerId !== userIdFromToken(tokenStorage.get())) {
+      throw new ApiError("Vous n'êtes pas le vendeur de cette annonce", 403);
+    }
+    Object.assign(listing, changes);
+    return withSeller(listing);
+  }
+  return request(`/listings/${id}`, { method: 'PATCH', body: changes });
+}
+
+// DELETE /listings/{id}  ->  204 (suppression logique côté backend)
+export async function deleteListing(id) {
+  if (USE_MOCK) {
+    await mockDelay();
+    const listing = db.listings.find((l) => l._id === id);
+    if (!listing) throw new ApiError('Annonce introuvable', 404);
+    if (listing.sellerId !== userIdFromToken(tokenStorage.get())) {
+      throw new ApiError("Vous n'êtes pas le vendeur de cette annonce", 403);
+    }
+    listing.status = 'deleted';
+    return null;
+  }
+  return request(`/listings/${id}`, { method: 'DELETE' });
+}
+
+export async function createListing(data) {
+  if (USE_MOCK) throw new ApiError('Publication indisponible en mode mock (VITE_USE_MOCK=false)', 0);
+  return request('/listings', { method: 'POST', body: data });
+}
+
+export const getBrands = () => request('/brands');
+export const getConditions = () => request('/conditions');

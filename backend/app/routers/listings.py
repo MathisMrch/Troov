@@ -50,13 +50,16 @@ def _check_owner(doc: dict, user: dict):
 @router.get("", response_model=list[ListingOut], response_model_exclude_none=True)
 def get_listings(
     limit: int = Query(12, ge=1, le=100),
-    skip: int = Query(0, ge=0),
+    page: int = Query(1, ge=1),
 ):
-    docs = (db.listings.find({"status": "active"})
-            .sort([("createdAt", -1), ("_id", -1)])
-            .skip(skip)
-            .limit(limit))
-    return listings_out(list(docs))
+    pipeline = [
+        {"$match": {"status": {"$in": ["active", "sold"]}}},
+        {"$addFields": {"_soldRank": {"$cond": [{"$eq": ["$status", "sold"]}, 1, 0]}}},
+        {"$sort": {"_soldRank": 1, "createdAt": -1, "_id": -1}},
+        {"$skip": (page - 1) * limit},
+        {"$limit": limit},
+    ]
+    return listings_out(list(db.listings.aggregate(pipeline)))
 
 
 @router.get("/{listing_id}", response_model=ListingOut, response_model_exclude_none=True)
@@ -91,9 +94,15 @@ def create_listing(payload: ListingCreate, user: dict = Depends(get_current_user
 @router.patch("/{listing_id}", response_model=ListingOut, response_model_exclude_none=True)
 def update_listing(listing_id: str, payload: ListingUpdate, user: dict = Depends(get_current_user)):
     doc = _get_or_404(listing_id)
-    _check_owner(doc, user)
-
     changes = payload.model_dump(exclude_unset=True)
+
+    is_purchase = (changes == {"status": "sold"}
+               and doc["status"] == "active"
+               and doc["sellerId"] != user["_id"])
+    if not is_purchase:
+        _check_owner(doc, user)
+
+    
     if not changes:
         raise HTTPException(422, "Aucune modification fournie")
     if any(v is None for v in changes.values()):

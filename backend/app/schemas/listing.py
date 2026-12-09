@@ -23,6 +23,7 @@ class ListingOut(BaseModel):
     seller: Optional[SellerRef] = None
     city: str = ""
     images: list[str] = []
+    status: str = "active"
     createdAt: datetime
     reason: Optional[str] = None
     score: Optional[float] = None

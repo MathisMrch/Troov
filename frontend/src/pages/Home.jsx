@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getRecentListings, getRecommendations } from '../api/listings';
 import ListingGrid from '../components/ListingGrid';
@@ -6,9 +6,11 @@ import Spinner from '../components/Spinner';
 import { useAuth } from '../context/AuthContext';
 import { displayName } from '../utils';
 
-function Section({ title, subtitle, children }) {
+const PAGE_SIZE = 12;
+
+function Section({ title, subtitle, children, sectionRef }) {
   return (
-    <section className="space-y-4">
+    <section ref={sectionRef} className="scroll-mt-6 space-y-4">
       <div>
         <h2 className="text-xl font-semibold text-slate-900">{title}</h2>
         {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
@@ -40,22 +42,95 @@ function Hero() {
   );
 }
 
+function Pagination({ page, totalPages, onPageChange, disabled }) {
+  if (totalPages <= 1) return null;
+
+  return (
+    <nav
+      aria-label="Pagination des annonces récentes"
+      className="flex items-center justify-between border-t border-slate-200 pt-4"
+    >
+      <button
+        type="button"
+        onClick={() => onPageChange(page - 1)}
+        disabled={disabled || page <= 1}
+        className="btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        Précédent
+      </button>
+
+      <span className="text-sm text-slate-600">
+        Page <strong className="font-semibold text-slate-900">{page}</strong> sur{' '}
+        <strong className="font-semibold text-slate-900">{totalPages}</strong>
+      </span>
+
+      <button
+        type="button"
+        onClick={() => onPageChange(page + 1)}
+        disabled={disabled || page >= totalPages}
+        className="btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        Suivant
+      </button>
+    </nav>
+  );
+}
+
 export default function Home() {
   const { user } = useAuth();
   const [recent, setRecent] = useState(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loadingRecent, setLoadingRecent] = useState(true);
   const [recommended, setRecommended] = useState(null);
 
+  const recentSectionRef = useRef(null);
+
   useEffect(() => {
-    getRecentListings().then(setRecent).catch(() => setRecent([]));
-  }, []);
+    let cancelled = false;
+    setLoadingRecent(true);
+
+    getRecentListings({ page, limit: PAGE_SIZE })
+      .then((payload) => {
+        if (cancelled) return;
+        const items = Array.isArray(payload) ? payload : (payload?.items ?? []);
+        const pages = Array.isArray(payload)
+          ? (payload.length === PAGE_SIZE ? page + 1 : page)
+          : (payload?.totalPages ?? 1);
+
+        setRecent(items);
+        setTotalPages(Math.max(1, pages));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRecent([]);
+          setTotalPages(1);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRecent(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [page]);
 
   useEffect(() => {
     if (!user) {
       setRecommended(null);
       return;
     }
-    getRecommendations().then(setRecommended).catch(() => setRecommended([]));
+    getRecommendations()
+      .then((res) => setRecommended(Array.isArray(res) ? res : (res?.items ?? [])))
+      .catch(() => setRecommended([]));
   }, [user]);
+
+  const handlePageChange = (nextPage) => {
+    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
+    setPage(nextPage);
+    recentSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="space-y-12">
@@ -84,8 +159,20 @@ export default function Home() {
         </Section>
       )}
 
-      <Section title="Annonces récentes">
-        {recent ? <ListingGrid listings={recent} /> : <Spinner />}
+      <Section title="Annonces récentes" sectionRef={recentSectionRef}>
+        {recent ? (
+          <>
+            <ListingGrid listings={recent} />
+            <Pagination
+              page={page}
+              totalPages={totalPages}
+              onPageChange={handlePageChange}
+              disabled={loadingRecent}
+            />
+          </>
+        ) : (
+          <Spinner />
+        )}
       </Section>
     </div>
   );
