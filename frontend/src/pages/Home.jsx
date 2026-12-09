@@ -5,6 +5,7 @@ import { getRecentListings, getRecommendations } from '../api/listings';
 import ListingGrid from '../components/ListingGrid';
 import ListingGridSkeleton from '../components/ListingGridSkeleton';
 import { useAuth } from '../context/AuthContext';
+import { useFavorites } from '../context/FavoritesContext';
 import { displayName } from '../utils';
 
 function Section({ title, subtitle, children }) {
@@ -45,7 +46,9 @@ const RECO_COUNT = 4;
 const ALL_SKELETON_COUNT = 8; // cartes grisées de « Toutes les annonces » pendant le chargement
 
 export default function Home() {
+  
   const { user, loading } = useAuth();
+  const { favorites } = useFavorites();
   // Le token suffit pour lancer les recommandations : inutile d'attendre la réponse de /auth/me
   const token = tokenStorage.get();
   // null = en cours de chargement ; les deux sections s'affichent ensemble
@@ -65,7 +68,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, favorites]);
 
   const loadingPage = home === null;
 

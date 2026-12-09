@@ -72,3 +72,45 @@ export async function unfollowUser(id) {
   }
   return request(`/users/${id}/follow`, { method: 'DELETE' });
 }
+// POST /users/me/favorites/{product_id}
+export async function addFavorite(productId) {
+  if (USE_MOCK) {
+    await mockDelay(150);
+    const me = currentUserId();
+
+    if (!db.likes.some(
+      (l) => l.userId === me && l.listingId === productId
+    )) {
+      db.likes.push({
+        userId: me,
+        listingId: productId
+      });
+      save();
+    }
+
+    return null;
+  }
+
+  return request(`/users/me/favorites/${productId}`, {
+    method: 'POST'
+  });
+}
+
+// DELETE /users/me/favorites/{product_id}
+export async function removeFavorite(productId) {
+  if (USE_MOCK) {
+    await mockDelay(150);
+    const me = currentUserId();
+
+    db.likes = db.likes.filter(
+      (l) => !(l.userId === me && l.listingId === productId)
+    );
+
+    save();
+    return null;
+  }
+
+  return request(`/users/me/favorites/${productId}`, {
+    method: 'DELETE'
+  });
+}
