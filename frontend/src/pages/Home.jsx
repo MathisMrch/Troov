@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { tokenStorage } from '../api/client';
 import { getRecentListings, getRecommendations } from '../api/listings';
 import ListingGrid from '../components/ListingGrid';
-import Spinner from '../components/Spinner';
+import ListingGridSkeleton from '../components/ListingGridSkeleton';
 import { useAuth } from '../context/AuthContext';
 import { displayName } from '../utils';
 
@@ -40,22 +41,33 @@ function Hero() {
   );
 }
 
+const RECO_COUNT = 4;
+const ALL_SKELETON_COUNT = 8; // cartes grisées de « Toutes les annonces » pendant le chargement
+
 export default function Home() {
-  const { user } = useAuth();
-  const [all, setAll] = useState(null);
-  const [recommended, setRecommended] = useState(null);
+  const { user, loading } = useAuth();
+  // Le token suffit pour lancer les recommandations : inutile d'attendre la réponse de /auth/me
+  const token = tokenStorage.get();
+  // null = en cours de chargement ; les deux sections s'affichent ensemble
+  const [home, setHome] = useState(null);
 
+  // Les deux requêtes partent en parallèle ; on attend les deux réponses avant d'afficher.
+  // Une erreur sur l'une n'empêche pas d'afficher l'autre.
   useEffect(() => {
-    getRecentListings(100).then(setAll).catch(() => setAll([]));
-  }, []);
+    setHome(null);
+    let cancelled = false; // ignore une réponse arrivée après une déconnexion / un changement de compte
+    Promise.all([
+      getRecentListings(100).catch(() => []),
+      token ? getRecommendations(RECO_COUNT).catch(() => []) : [],
+    ]).then(([all, recommended]) => {
+      if (!cancelled) setHome({ all, recommended });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
-  useEffect(() => {
-    if (!user) {
-      setRecommended(null);
-      return;
-    }
-    getRecommendations().then(setRecommended).catch(() => setRecommended([]));
-  }, [user]);
+  const loadingPage = home === null;
 
   return (
     <div className="space-y-12">
@@ -65,21 +77,30 @@ export default function Home() {
           <p className="text-slate-500">Voici ce qui pourrait vous intéresser aujourd’hui.</p>
         </div>
       ) : (
-        <Hero />
+        !loading && <Hero />
       )}
 
-      {/* Section masquée tant que rien n'est chargé ou si aucune recommandation */}
-      {user && recommended?.length > 0 && (
+      {/* Cartes grisées pendant le chargement, puis les recommandations ;
+          section masquée s'il n'y en a aucune */}
+      {token && (loadingPage || home.recommended.length > 0) && (
         <Section
           title="Recommandé pour vous"
           subtitle="D’après vos centres d’intérêt, vos favoris et les vendeurs que vous suivez"
         >
-          <ListingGrid listings={recommended} />
+          {loadingPage ? (
+            <ListingGridSkeleton count={RECO_COUNT} />
+          ) : (
+            <ListingGrid listings={home.recommended} />
+          )}
         </Section>
       )}
 
       <Section title="Toutes les annonces" subtitle="Les plus récentes en premier">
-        {all ? <ListingGrid listings={all} /> : <Spinner />}
+        {loadingPage ? (
+          <ListingGridSkeleton count={ALL_SKELETON_COUNT} />
+        ) : (
+          <ListingGrid listings={home.all} />
+        )}
       </Section>
     </div>
   );

@@ -1,9 +1,15 @@
 """
 GET /recommendations?limit=  ->  annonces recommandées pour l'utilisateur connecté
 
-Le score est calculé en deux temps :
+1. Cache Redis : reco:{userId} (JSON, TTL CACHE_TTL) contient les CACHE_SIZE meilleures
+   annonces calculées : [{"id", "reason", "score"}, ...]. Si la clé existe, on ne refait
+   ni Neo4j ni le calcul : on relit seulement ces annonces dans MongoDB (statut 'active'),
+   donc une annonce vendue ou supprimée entre-temps n'est jamais affichée.
+   Le cache est vidé (invalidate_cache) quand l'utilisateur suit / ne suit plus quelqu'un.
+   Il est rempli à l'avance (warm_cache, tâche de fond) à la connexion et à l'inscription.
+   Au démarrage de l'API, warm_up_neo4j fait compiler la requête Cypher une première fois.
 
-1. Neo4j (Cypher) : signaux du graphe pour chaque annonce active
+2. Sinon, calcul complet. Neo4j (Cypher) note chaque annonce active :
    - catégorie préférée    poids Redis user:{id}:interest:category (normalisé 0..1)
    - marque préférée       poids Redis user:{id}:interest:brand    (normalisé 0..1)
    - vendeur suivi         (me)-[:FOLLOWS]->(vendeur)
@@ -11,18 +17,19 @@ Le score est calculé en deux temps :
    - collaboratif          aimée par des personnes qui aiment les mêmes annonces que moi
    - affinité              même catégorie / marque que des annonces que j'ai aimées ou vues
    Seules les annonces avec au moins un signal (score > 0) sont gardées.
-
-2. Python (données MongoDB) : bonus prix (dans la fourchette habituelle, Redis
-   user:{id}:interest:price) et fraîcheur, puis diversité (2 annonces max par
-   catégorie tant que possible).
+   Python trie (score, puis date), applique la diversité (2 annonces max par catégorie)
+   et écrit le résultat dans le cache.
 
 Exclut ses propres annonces et celles déjà likées. Liste vide si aucun signal :
-le frontend masque alors la section.
+le frontend masque alors la section (une liste vide est aussi mise en cache).
 """
-from datetime import timezone
+import json
+import logging
+import time
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, Query
+from redis.exceptions import RedisError
 
 from app.db.mongo import db
 from app.db.neo4j_db import run as cypher
@@ -30,11 +37,12 @@ from app.db.redis_db import r
 from app.schemas.listing import ListingOut
 from app.security import get_optional_user
 from app.serializers import listings_out
-from app.utils import now, to_float
+from app.utils import best_effort
 
+log = logging.getLogger("app")
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
-# Poids de chaque signal (score max théorique ≈ 11)
+# Poids de chaque signal (score max théorique = 10)
 WEIGHTS = {
     "category": 3.0,   # catégorie préférée (x poids normalisé)
     "follow": 2.0,     # vendeur suivi
@@ -43,11 +51,10 @@ WEIGHTS = {
     "affinity": 1.0,   # proche d'annonces aimées / vues (plafonné à 3 occurrences)
     "brand": 1.0,      # marque préférée (x poids normalisé)
 }
-W_PRICE = 0.5          # prix dans la fourchette habituelle
-W_FRESH = 0.5          # annonce récente (décroît linéairement sur FRESH_DAYS)
-FRESH_DAYS = 30
 MAX_PER_CATEGORY = 2
 CANDIDATES = 100       # nombre d'annonces remontées par Neo4j avant le re-classement
+CACHE_SIZE = 12        # annonces gardées en cache (marge si certaines sont vendues entre-temps)
+CACHE_TTL = 600        # durée de vie du cache, en secondes (10 min)
 
 RECO_Q = """
 MATCH (me:User {id: $uid})
@@ -65,7 +72,7 @@ WITH me, p, c, b, seller, catW, brandW, followed, affinity, count(DISTINCT f) AS
 OPTIONAL MATCH (me)-[:LIKES]->(:Product)<-[:LIKES]-(o:User)-[:LIKES]->(p)
 WHERE o <> me
 WITH p, c, b, seller, catW, brandW, followed, affinity, social, count(DISTINCT o) AS collab
-WITH p, c, seller, social, collab, {
+WITH p, c, b, seller, social, collab, {
        category: $w.category * catW,
        brand:    $w.brand * brandW,
        follow:   CASE WHEN followed THEN $w.follow ELSE 0.0 END,
@@ -73,40 +80,52 @@ WITH p, c, seller, social, collab, {
        collab:   $w.collab * CASE WHEN collab > 3 THEN 1.0 ELSE collab / 3.0 END,
        affinity: $w.affinity * CASE WHEN affinity > 3 THEN 1.0 ELSE affinity / 3.0 END
      } AS parts
-WITH p, c, seller, social, parts,
+WITH p, c, b, seller, social, parts,
      parts.category + parts.brand + parts.follow + parts.social + parts.collab + parts.affinity AS score
 WHERE score > 0
-RETURN p.id AS id, c.id AS categoryId, seller.id AS sellerId, social, parts, score
+RETURN p.id AS id, c.id AS categoryId, c.name AS categoryName, b.name AS brandName,
+       seller.id AS sellerId, social, parts, score
 ORDER BY score DESC
 LIMIT $limit
 """
 
 
-def _normalized_zset(key: str) -> dict[str, float]:
-    """ZSET Redis {membre: score} -> {membre: score / score_max} (valeurs entre 0 et 1)."""
-    pairs = r.zrevrange(key, 0, -1, withscores=True)
+# --------------------------------------------------------------------------- cache Redis
+
+def _cache_key(user_id: str) -> str:
+    return f"reco:{user_id}"
+
+
+def invalidate_cache(user_id: str):
+    """À appeler quand un signal de l'utilisateur change (follow, like, préférences)."""
+    best_effort(r.delete, _cache_key(user_id))
+
+
+def _read_cache(user_id: str) -> list[dict] | None:
+    """Recommandations en cache, ou None si absentes / Redis indisponible (on recalcule alors)."""
+    try:
+        raw = r.get(_cache_key(user_id))
+    except RedisError:
+        log.exception("Lecture du cache de recommandations impossible")
+        return None
+    return json.loads(raw) if raw is not None else None
+
+
+def _write_cache(user_id: str, entries: list[dict]):
+    best_effort(r.set, _cache_key(user_id), json.dumps(entries), ex=CACHE_TTL)
+
+
+# --------------------------------------------------------------------------- calcul
+
+def _normalize(pairs: list[tuple[str, float]]) -> dict[str, float]:
+    """[(membre, score)] trié décroissant -> {membre: score / score_max} (valeurs entre 0 et 1)."""
     if not pairs or pairs[0][1] <= 0:
         return {}
     top = pairs[0][1]
     return {member: score / top for member, score in pairs if score > 0}
 
 
-def _price_range(uid: str) -> tuple[float, float] | None:
-    h = r.hgetall(f"user:{uid}:interest:price")
-    try:
-        return float(h["min"]), float(h["max"])
-    except (KeyError, ValueError):
-        return None
-
-
-def _freshness(created_at) -> float:
-    if created_at.tzinfo is None:  # pymongo renvoie des dates naïves en UTC
-        created_at = created_at.replace(tzinfo=timezone.utc)
-    age_days = (now() - created_at).total_seconds() / 86400
-    return max(0.0, 1 - age_days / FRESH_DAYS)
-
-
-def _diversify(rows: list[dict], limit: int) -> list[dict]:
+def _diversify(rows: list[dict], size: int) -> list[dict]:
     """Garde l'ordre du score mais limite à MAX_PER_CATEGORY par catégorie ; complète si besoin."""
     picked, rest, per_cat = [], [], {}
     for row in rows:
@@ -116,10 +135,10 @@ def _diversify(rows: list[dict], limit: int) -> list[dict]:
             per_cat[row["categoryId"]] = n + 1
         else:
             rest.append(row)
-    return (picked + rest)[:limit]
+    return (picked + rest)[:size]
 
 
-def _reason(row: dict, item: dict, seller_names: dict) -> str:
+def _reason(row: dict, seller_names: dict) -> str:
     """Phrase expliquant la recommandation, d'après le signal qui pèse le plus."""
     signal = max(row["parts"], key=row["parts"].get)
     if signal == "follow":
@@ -131,47 +150,93 @@ def _reason(row: dict, item: dict, seller_names: dict) -> str:
         return "Aimé par des personnes aux goûts proches des vôtres"
     if signal == "affinity":
         return "Proche d'annonces que vous avez aimées ou consultées"
-    if signal == "brand" and item.get("brand"):
-        return f"Vous aimez la marque {item['brand']}"
-    return f"Vous aimez la catégorie {item['category']}"
+    if signal == "brand" and row.get("brandName"):
+        return f"Vous aimez la marque {row['brandName']}"
+    return f"Vous aimez la catégorie {row['categoryName']}"
 
 
-@router.get("", response_model=list[ListingOut], response_model_exclude_none=True)
-def get_recommendations(limit: int = Query(4, ge=1, le=50), user: dict | None = Depends(get_optional_user)):
-    if user is None:
-        return []
+def _compute(user: dict) -> list[dict]:
+    """Calcul complet -> [{"id", "reason", "score"}] (CACHE_SIZE annonces max, meilleures d'abord)."""
     uid = str(user["_id"])
 
-    # Préférences : Redis (évolue avec l'activité), sinon préférences déclarées dans MongoDB
-    cats = (_normalized_zset(f"user:{uid}:interest:category")
-            or {str(c): 1.0 for c in user.get("preferences", [])})
-    brands = _normalized_zset(f"user:{uid}:interest:brand")
+    # Préférences Redis en un seul aller-retour ; à défaut, préférences déclarées dans MongoDB
+    pipe = r.pipeline()
+    pipe.zrevrange(f"user:{uid}:interest:category", 0, -1, withscores=True)
+    pipe.zrevrange(f"user:{uid}:interest:brand", 0, -1, withscores=True)
+    cat_pairs, brand_pairs = pipe.execute()
+    cats = _normalize(cat_pairs) or {str(c): 1.0 for c in user.get("preferences", [])}
+    brands = _normalize(brand_pairs)
 
     rows = cypher(RECO_Q, uid=uid, cats=cats, brands=brands, w=WEIGHTS, limit=CANDIDATES)
     if not rows:
         return []
 
-    # Données MongoDB (prix, date) + bonus hors graphe
-    docs = {d["_id"]: d for d in db.listings.find(
-        {"_id": {"$in": [ObjectId(row["id"]) for row in rows]}, "status": "active"})}
-    prices = _price_range(uid)
-    ranked = []
-    for row in rows:
-        doc = docs.get(ObjectId(row["id"]))
-        if doc is None:  # désynchronisation Neo4j / MongoDB
-            continue
-        bonus = W_FRESH * _freshness(doc["createdAt"])
-        if prices and prices[0] <= to_float(doc["price"]) <= prices[1]:
-            bonus += W_PRICE
-        ranked.append({**row, "doc": doc, "score": row["score"] + bonus})
-    ranked.sort(key=lambda x: (x["score"], x["doc"]["createdAt"]), reverse=True)
-    ranked = _diversify(ranked, limit)
+    # MongoDB reste la source de vérité : on écarte les annonces désynchronisées / plus actives
+    dates = {str(d["_id"]): d["createdAt"] for d in db.listings.find(
+        {"_id": {"$in": [ObjectId(row["id"]) for row in rows]}, "status": "active"},
+        {"createdAt": 1})}
+    rows = [row for row in rows if row["id"] in dates]
+    rows.sort(key=lambda row: (row["score"], dates[row["id"]]), reverse=True)
+    rows = _diversify(rows, CACHE_SIZE)
 
-    items = listings_out([x["doc"] for x in ranked])
-    seller_ids = {x["doc"]["sellerId"] for x in ranked if x["parts"]["follow"] > 0}
+    followed = [ObjectId(row["sellerId"]) for row in rows if row["parts"]["follow"] > 0]
     names = {str(s["_id"]): s.get("firstName") or s["username"]
-             for s in db.users.find({"_id": {"$in": list(seller_ids)}}, {"username": 1, "firstName": 1})}
-    for x, item in zip(ranked, items):
-        item["reason"] = _reason(x, item, names)
-        item["score"] = round(x["score"], 2)
+             for s in db.users.find({"_id": {"$in": followed}}, {"username": 1, "firstName": 1})}
+    return [{"id": row["id"], "reason": _reason(row, names), "score": round(row["score"], 2)}
+            for row in rows]
+
+
+# --------------------------------------------------------------------------- préchauffage
+
+def warm_cache(user: dict):
+    """Calcule et met en cache les recommandations si elles n'y sont pas déjà.
+    Lancé en tâche de fond à la connexion / l'inscription : quand la page d'accueil
+    s'ouvre juste après, le cache est déjà prêt."""
+    uid = str(user["_id"])
+    try:
+        if _read_cache(uid) is None:
+            _write_cache(uid, _compute(user))
+    except Exception:
+        log.exception("Préchauffage du cache de recommandations échoué")
+
+
+def warm_up_neo4j(attempts: int = 30, delay: float = 2.0):
+    """Exécute une fois RECO_Q au démarrage de l'API : Neo4j compile la requête et garde
+    son plan en cache, le premier utilisateur n'a donc pas à payer cette compilation.
+    Réessaie tant que Neo4j n'est pas prêt (docker compose ne l'attend pas)."""
+    for _ in range(attempts):
+        try:
+            cypher(RECO_Q, uid="", cats={}, brands={}, w=WEIGHTS, limit=CANDIDATES)
+            log.info("Neo4j préchauffé (requête de recommandations compilée)")
+            return
+        except Exception:
+            time.sleep(delay)
+    log.warning("Préchauffage Neo4j abandonné : la première recommandation sera plus lente")
+
+
+# --------------------------------------------------------------------------- route
+
+@router.get("", response_model=list[ListingOut], response_model_exclude_none=True)
+def get_recommendations(limit: int = Query(4, ge=1, le=CACHE_SIZE),
+                        user: dict | None = Depends(get_optional_user)):
+    if user is None:
+        return []
+    uid = str(user["_id"])
+
+    entries = _read_cache(uid)
+    if entries is None:
+        entries = _compute(user)
+        _write_cache(uid, entries)
+    if not entries:
+        return []
+
+    # Relecture des annonces : seules celles encore actives, dans l'ordre du cache
+    docs = {d["_id"]: d for d in db.listings.find(
+        {"_id": {"$in": [ObjectId(e["id"]) for e in entries]}, "status": "active"})}
+    kept = [e for e in entries if ObjectId(e["id"]) in docs][:limit]
+
+    items = listings_out([docs[ObjectId(e["id"])] for e in kept])
+    for entry, item in zip(kept, items):
+        item["reason"] = entry["reason"]
+        item["score"] = entry["score"]
     return items

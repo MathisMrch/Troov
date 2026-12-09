@@ -1,10 +1,11 @@
 """POST /auth/login, POST /auth/register, GET /auth/me  ->  { access_token, user }"""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
 from app.db.mongo import db
 from app.db.neo4j_db import run as cypher
 from app.db.redis_db import r
+from app.routers.recommendations import warm_cache
 from app.schemas.auth import LoginIn, RegisterIn, TokenOut
 from app.schemas.user import UserOut
 from app.security import create_token, get_current_user, hash_password, verify_password
@@ -34,7 +35,7 @@ def project_new_user(user_id: str, username: str, category_ids: list[int]):
 
 
 @router.post("/register", response_model=TokenOut, response_model_exclude_none=True, status_code=201)
-def register(body: RegisterIn):
+def register(body: RegisterIn, background: BackgroundTasks):
     prefs = resolve_categories(body.interests)
     doc = {
         "username": body.username,
@@ -60,14 +61,16 @@ def register(body: RegisterIn):
         raise HTTPException(409, "Un compte existe déjà avec cet email ou ce nom d’utilisateur")
 
     best_effort(project_new_user, str(doc["_id"]), doc["username"], prefs)
+    background.add_task(warm_cache, doc)  # recommandations prêtes à l'arrivée sur l'accueil
     return {"access_token": create_token(doc["_id"]), "user": user_out(doc, with_email=True)}
 
 
 @router.post("/login", response_model=TokenOut, response_model_exclude_none=True)
-def login(body: LoginIn):
+def login(body: LoginIn, background: BackgroundTasks):
     user = db.users.find_one({"email": body.email.strip().lower()})
     if not user or not verify_password(body.password, user.get("passwordHash", "")):
         raise HTTPException(401, "Email ou mot de passe incorrect")
+    background.add_task(warm_cache, user)  # recommandations prêtes à l'arrivée sur l'accueil
     return {"access_token": create_token(user["_id"]), "user": user_out(user, with_email=True)}
 
 

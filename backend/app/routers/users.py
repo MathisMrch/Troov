@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.db.mongo import db
 from app.db.neo4j_db import run as cypher
+from app.routers.recommendations import invalidate_cache
 from app.schemas.listing import ListingOut
 from app.schemas.user import UserProfile
 from app.security import get_current_user, get_optional_user
@@ -71,6 +72,7 @@ def follow_user(user_id: str, me: dict = Depends(get_current_user)):
     if target["_id"] == me["_id"]:
         raise HTTPException(400, "Vous ne pouvez pas vous suivre vous-même")
     cypher(FOLLOW_Q, a=str(me["_id"]), b=str(target["_id"]))
+    invalidate_cache(str(me["_id"]))  # le signal "vendeur suivi" a changé
     return Response(status_code=204)
 
 
@@ -78,4 +80,5 @@ def follow_user(user_id: str, me: dict = Depends(get_current_user)):
 def unfollow_user(user_id: str, me: dict = Depends(get_current_user)):
     target = get_user_or_404(user_id)
     cypher(UNFOLLOW_Q, a=str(me["_id"]), b=str(target["_id"]))
+    invalidate_cache(str(me["_id"]))
     return Response(status_code=204)
