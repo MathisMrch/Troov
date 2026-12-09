@@ -124,7 +124,7 @@ Le front (`VITE_USE_MOCK=false`) utilise alors directement l'API.
 | Service               | URL                          | Connexion                                              |
 |-----------------------|------------------------------|--------------------------------------------------------|
 | API (documentation)   | http://localhost:8000/docs   |                                                        |
-| Mongo Express         | http://localhost:8081        | base `vinted_clone` (Pas très coopératif, utilisez compass si vous avez) |
+| Mongo Express         | http://localhost:8081        | base `WebData` (Pas très coopératif, utilisez compass si vous avez) |
 | Neo4j Browser         | http://localhost:7474        | `bolt://localhost:7687`, utilisateur `neo4j`, mot de passe `neo4j_pwd` |
 | RedisInsight          | http://localhost:5540        | hôte `redis`, port 6379, mot de passe Redis            |
 
@@ -134,7 +134,7 @@ Le front (`VITE_USE_MOCK=false`) utilise alors directement l'API.
 
 | Base    | Rôle                              | Contenu                                                                 |
 |---------|-----------------------------------|-------------------------------------------------------------------------|
-| MongoDB | Source de vérité des entités      | base `vinted_clone` : `users`, `listings`, `categories`, `brands`, `conditions` |
+| MongoDB | Source de vérité des entités      | base `WebData` : `users`, `listings`, `categories`, `brands`, `conditions` |
 | Neo4j   | Relations entre les entités       | `(User)-[:FOLLOWS]->(User)`, `(User)-[:LIKES]->(Product)`, `(User)-[:PUBLISHED]->(Product)`, `(User)-[:VIEWED]->(Product)`, `(Product)-[:IN_CATEGORY]->(Category)`, `(Product)-[:HAS_BRAND]->(Brand)` |
 | Redis   | Données temps réel                | intérêts par catégorie et par marque, favoris, historique de vues, compteurs, tendances, cache de recommandations |
 

@@ -1,26 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
 # init_redis.sh : initialisation Redis (activité temps réel + recommandations)
-# Exécution :
-#   chmod +x init_redis.sh && ./init_redis.sh
-# Variables optionnelles : REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_DB
-#
-# Redis est schemaless : ce script injecte des données de test qui respectent
-# les conventions de clés. Il supprime d'abord les clés user:*, listing:*,
-# trending:* et reco:* : ne pas l'utiliser sur une base contenant des données
-# réelles.
-#
-# Conventions
-#   user:{userId}:...        userId    = users._id (ObjectId en string)
-#   listing:{listingId}:...  listingId = listings._id (ObjectId en string)
-#   categoryId, brandId      = ids entiers de categories et brands
-#
-# Pondération des actions sur les centres d'intérêt :
-#   préférence à la création du profil +2, vue +1, like +5, publication +3,
-#   unlike -5
-#
-# Les compteurs (likes_count, views_count) n'existent plus dans MongoDB :
-# Redis en est la référence.
 # =============================================================================
 set -euo pipefail
 
@@ -41,18 +21,18 @@ redis-cli "${ARGS[@]}" PING > /dev/null || { echo "Redis injoignable"; exit 1; }
 U1=64f0000000000000000000a1   # marie_75
 U2=64f0000000000000000000a2   # lucas_37
 U3=64f0000000000000000000a3   # sofia_44
+U4=64f0000000000000000000a4   # thomas_69
+U5=64f0000000000000000000a5   # chloe_75
+U6=64f0000000000000000000a6   # hugo_33
+U7=64f0000000000000000000a7   # emma_59
+U8=64f0000000000000000000a8   # leo_31
+U9=64f0000000000000000000a9   # jade_13
+U10=64f0000000000000000000aa  # noah_67
 
-L1=64f0000000000000000000b1   # Robe fleurie Zara       (U1, cat 1, brand 1)
-L2=64f0000000000000000000b2   # Veste en jean Levi's    (U2, cat 3, brand 3)
-L3=64f0000000000000000000b3   # Robe longue noire Zara  (U3, cat 1, brand 1)
-L4=64f0000000000000000000b4   # Baskets Nike Air Max    (U1, cat 2, brand 2)
-L5=64f0000000000000000000b5   # Jean taille haute Levi's(U2, cat 5, brand 3)
-L6=64f0000000000000000000b6   # Sac en cuir noir Mango  (U3, cat 6, brand 4)
-
-# categories.id
-CAT_DRESSES=1; CAT_SHOES=2; CAT_JACKETS=3; CAT_PANTS=5; CAT_BAGS=6
-# brands.id
-BR_ZARA=1; BR_NIKE=2; BR_LEVIS=3; BR_MANGO=4
+# Définit automatiquement L1..L84 (64f0000000000000000000b1 -> 64f000000000000000000104)
+for i in $(seq 1 84); do
+  printf -v "L$i" "64f00000000000000000%04x" $((0xb0 + i))
+done
 
 NOW=$(date +%s)
 DAY=86400
@@ -65,106 +45,84 @@ for pattern in "user:*" "listing:*" "trending:*" "reco:*"; do
 done
 
 # -----------------------------------------------------------------------------
-# 1. Vues : ZSET user:{id}:viewed (membre = listingId, score = timestamp)
-#    TTL 30 jours
+# 1. Vues : ZSET user:{id}:viewed
 # -----------------------------------------------------------------------------
-r ZADD user:$U1:viewed $((NOW - 2*DAY)) $L2
-r ZADD user:$U2:viewed $((NOW - 1*DAY)) $L3
-r ZADD user:$U3:viewed $((NOW - 3*DAY)) $L4
-for u in $U1 $U2 $U3; do r EXPIRE user:$u:viewed $((30*DAY)); done
+r ZADD user:$U1:viewed $((NOW - 2*DAY)) $L3 $((NOW - 1*DAY)) $L59
+r ZADD user:$U2:viewed $((NOW - 1*DAY)) $L16
+r ZADD user:$U3:viewed $((NOW - 2*DAY)) $L12
+r ZADD user:$U4:viewed $((NOW - 1*DAY)) $L49
+r ZADD user:$U5:viewed $((NOW - 2*DAY)) $L23
+for u in $U1 $U2 $U3 $U4 $U5 $U6 $U7 $U8 $U9 $U10; do r EXPIRE user:$u:viewed $((30*DAY)); done
 
 # -----------------------------------------------------------------------------
-# 2. Favoris : SET user:{id}:likes (miroir des relations Neo4j LIKES)
+# 2. Favoris : SET user:{id}:likes (miroir de Neo4j LIKES)
 # -----------------------------------------------------------------------------
-r SADD user:$U1:likes $L3
-r SADD user:$U2:likes $L1 $L4
-r SADD user:$U3:likes $L1 $L2
+r SADD user:$U1:likes $L8 $L23
+r SADD user:$U2:likes $L1 $L19
+r SADD user:$U3:likes $L30 $L65
+r SADD user:$U4:likes $L16 $L73
+r SADD user:$U5:likes $L1 $L77
+r SADD user:$U6:likes $L12
+r SADD user:$U7:likes $L79
+r SADD user:$U8:likes $L49
+r SADD user:$U9:likes $L59
+r SADD user:$U10:likes $L71
 
 # -----------------------------------------------------------------------------
-# 3. Centres d'intérêt
-#    ZSET user:{id}:interest:category (membre = categoryId)
-#    ZSET user:{id}:interest:brand    (membre = brandId)
-#    HASH user:{id}:interest:price    (fourchette de prix consultée)
+# 3. Centres d'intérêt par utilisateur
 # -----------------------------------------------------------------------------
-# marie_75 : préférences [1,2], publie L1 et L4, like L3, voit L2 (x2)
-r ZINCRBY user:$U1:interest:category 10 $CAT_DRESSES
-r ZINCRBY user:$U1:interest:category 5  $CAT_SHOES
-r ZINCRBY user:$U1:interest:category 2  $CAT_JACKETS
-r ZINCRBY user:$U1:interest:brand 8 $BR_ZARA
-r ZINCRBY user:$U1:interest:brand 3 $BR_NIKE
-r ZINCRBY user:$U1:interest:brand 2 $BR_LEVIS
-r HSET user:$U1:interest:price avg 37.5 min 25 max 55
+r ZINCRBY user:$U1:interest:category 10 1
+r ZINCRBY user:$U1:interest:category 7  2
+r ZINCRBY user:$U1:interest:brand 10 1
+r HSET user:$U1:interest:price avg 310 min 25 max 780
 
-# lucas_37 : préférences [3,5], publie L2 et L5, like L1 et L4, voit L3
-r ZINCRBY user:$U2:interest:category 6 $CAT_DRESSES
-r ZINCRBY user:$U2:interest:category 5 $CAT_SHOES
-r ZINCRBY user:$U2:interest:category 5 $CAT_JACKETS
-r ZINCRBY user:$U2:interest:category 5 $CAT_PANTS
-r ZINCRBY user:$U2:interest:brand 6 $BR_LEVIS
-r ZINCRBY user:$U2:interest:brand 6 $BR_ZARA
-r ZINCRBY user:$U2:interest:brand 5 $BR_NIKE
-r HSET user:$U2:interest:price avg 37 min 25 max 55
+r ZINCRBY user:$U2:interest:category 10 1
+r ZINCRBY user:$U2:interest:category 9  3
+r ZINCRBY user:$U2:interest:brand 8 1
+r HSET user:$U2:interest:price avg 240 min 40 max 540
 
-# sofia_44 : préférences [1,6], publie L3 et L6, like L1 et L2, voit L4 (x3)
-r ZINCRBY user:$U3:interest:category 10 $CAT_DRESSES
-r ZINCRBY user:$U3:interest:category 5  $CAT_BAGS
-r ZINCRBY user:$U3:interest:category 5  $CAT_JACKETS
-r ZINCRBY user:$U3:interest:category 3  $CAT_SHOES
-r ZINCRBY user:$U3:interest:brand 8 $BR_ZARA
-r ZINCRBY user:$U3:interest:brand 5 $BR_LEVIS
-r ZINCRBY user:$U3:interest:brand 3 $BR_MANGO
-r ZINCRBY user:$U3:interest:brand 3 $BR_NIKE
-r HSET user:$U3:interest:price avg 39 min 25 max 55
+r ZINCRBY user:$U3:interest:category 9 5
+r ZINCRBY user:$U3:interest:category 8 10
+r ZINCRBY user:$U3:interest:brand 9 22
+r HSET user:$U3:interest:price avg 85 min 25 max 260
+
+r ZINCRBY user:$U4:interest:category 10 11
+r ZINCRBY user:$U4:interest:category 8  7
+r ZINCRBY user:$U4:interest:brand 8 43
+r HSET user:$U4:interest:price avg 290 min 45 max 890
+
+r ZINCRBY user:$U5:interest:category 9 9
+r ZINCRBY user:$U5:interest:category 8 4
+r ZINCRBY user:$U5:interest:brand 8 1
+r HSET user:$U5:interest:price avg 380 min 50 max 1150
 
 # -----------------------------------------------------------------------------
-# 4. Compteurs d'annonces et visiteurs uniques (cohérents avec Neo4j)
+# 4. Compteurs et tendances globales
 # -----------------------------------------------------------------------------
+for i in $(seq 1 84); do
+  var="L$i"
+  id="${!var}"
+  r SET "listing:${id}:likes_count" 0
+  r SET "listing:${id}:views_count" 0
+done
+
 r SET listing:$L1:likes_count 2
-r SET listing:$L2:likes_count 1
-r SET listing:$L3:likes_count 1
-r SET listing:$L4:likes_count 1
-r SET listing:$L5:likes_count 0
-r SET listing:$L6:likes_count 0
+r SET listing:$L16:likes_count 1
+r SET listing:$L19:likes_count 1
+r SET listing:$L30:likes_count 1
+r SET listing:$L71:likes_count 1
 
-r SET listing:$L1:views_count 0
-r SET listing:$L2:views_count 2
-r SET listing:$L3:views_count 1
-r SET listing:$L4:views_count 3
-r SET listing:$L5:views_count 0
-r SET listing:$L6:views_count 0
-
-r PFADD listing:$L2:viewers $U1
-r PFADD listing:$L3:viewers $U2
-r PFADD listing:$L4:viewers $U3
-for l in $L2 $L3 $L4; do r EXPIRE listing:$l:viewers $((7*DAY)); done
+r ZADD trending:listings 10 $L1 9 $L16 8 $L19 7 $L8 6 $L30 5 $L71
 
 # -----------------------------------------------------------------------------
-# 5. Tendances (like +5, vue +1), global et par catégorie
-#    Recalculées périodiquement
+# 5. Recommandations en cache : ZSET reco:user:{id}, TTL 15 min
 # -----------------------------------------------------------------------------
-r ZADD trending:listings 10 $L1 7 $L2 6 $L3 8 $L4
-r ZADD trending:category:$CAT_DRESSES 10 $L1 6 $L3
-r ZADD trending:category:$CAT_JACKETS 7 $L2
-r ZADD trending:category:$CAT_SHOES   8 $L4
+r ZADD reco:user:$U1 48.0 $L2 42.0 $L12 36.0 $L32
+r ZADD reco:user:$U2 47.0 $L8 43.0 $L46 39.0 $L53
+r ZADD reco:user:$U3 45.0 $L32 40.0 $L66
+r ZADD reco:user:$U4 46.0 $L73 41.0 $L48
+r ZADD reco:user:$U5 49.0 $L60 44.0 $L24
+for u in $U1 $U2 $U3 $U4 $U5 $U6 $U7 $U8 $U9 $U10; do r EXPIRE reco:user:$u 900; done
 
-# -----------------------------------------------------------------------------
-# 6. Recommandations en cache : ZSET reco:user:{id}, TTL 15 min
-#    score_final = 0.5 x intérêt + 0.3 x social + 0.2 x tendance
-#    (scores d'exemple ; l'annonce déjà vue, aimée ou publiée est exclue)
-# -----------------------------------------------------------------------------
-r ZADD reco:user:$U1 41.0 $L5 33.5 $L6
-r ZADD reco:user:$U2 48.0 $L6
-r ZADD reco:user:$U3 52.0 $L5
-for u in $U1 $U2 $U3; do r EXPIRE reco:user:$u 900; done
-
-# Annonces déjà proposées (évite les doublons), TTL 24 h
-r SADD reco:user:$U1:seen $L5
-r EXPIRE reco:user:$U1:seen $DAY
-
-# -----------------------------------------------------------------------------
-# 7. Vérification
-# -----------------------------------------------------------------------------
 echo "Initialisation Redis terminée."
 echo "Clés présentes : $(redis-cli "${ARGS[@]}" DBSIZE)"
-echo "Recommandations pour marie_75 :"
-redis-cli "${ARGS[@]}" ZREVRANGE reco:user:$U1 0 9 WITHSCORES

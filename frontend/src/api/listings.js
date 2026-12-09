@@ -1,4 +1,4 @@
-// Annonces et recommandations — routes FastAPI : /listings, /recommendations
+// Annonces et recommandations routes FastAPI : /listings, /recommendations
 
 import { USE_MOCK, mockDelay, request, tokenStorage } from './client';
 import { db, userIdFromToken } from './mock/db';
@@ -9,7 +9,6 @@ const withSeller = (listing) => {
   return { ...listing, seller: seller && { _id: seller._id, username: seller.username } };
 };
 
-// GET /listings?limit=  ->  annonces les plus récentes
 export async function getRecentListings(limit = 12) {
   if (USE_MOCK) {
     await mockDelay();
@@ -25,6 +24,22 @@ export async function getRecentListings(limit = 12) {
 // Côté backend : requêtes Cypher (centres d'intérêt, vendeurs suivis, amis d'amis…).
 // Chaque annonce porte un champ "reason" expliquant la recommandation.
 // Liste vide si aucun signal : la page d'accueil masque alors la section.
+export async function getBrands() {
+  if (USE_MOCK) {
+    await mockDelay(100);
+    return db.brands ?? [];
+  }
+  return request('/listings/brands', { auth: false });
+}
+
+export async function getConditions() {
+  if (USE_MOCK) {
+    await mockDelay(100);
+    return db.conditions ?? [];
+  }
+  return request('/listings/conditions', { auth: false });
+}
+
 export async function getRecommendations(limit = 4) {
   if (USE_MOCK) {
     await mockDelay();
@@ -74,10 +89,16 @@ export async function getRecommendations(limit = 4) {
   return request(`/recommendations?limit=${limit}`);
 }
 
-// GET /listings/search?q=&category=&minPrice=&maxPrice=&sort=
-// Recherche intelligente (titre, marque, catégorie, état, ville, description) + filtres + tri.
-// sort : relevance (défaut) | price_asc | price_desc | recent
-export async function searchListings({ q = '', category, minPrice, maxPrice, sort = 'relevance' } = {}) {
+export async function searchListings({
+  q = '',
+  category,
+  brand,
+  condition,
+  minPrice,
+  maxPrice,
+  city,
+  sort = 'relevance',
+} = {}) {
   if (USE_MOCK) {
     await mockDelay(200);
     const categoryName = db.categories.find((c) => String(c.id) === String(category))?.name;
@@ -94,7 +115,7 @@ export async function searchListings({ q = '', category, minPrice, maxPrice, sor
     return items.slice(0, 60);
   }
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries({ q, category, minPrice, maxPrice, sort })) {
+  for (const [key, value] of Object.entries({ q, category, brand, condition, minPrice, maxPrice, city, sort })) {
     if (value !== undefined && value !== null && value !== '') params.set(key, value);
   }
   return request(`/listings/search?${params}`);

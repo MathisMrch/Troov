@@ -7,23 +7,37 @@ export const SORT_OPTIONS = [
   { value: 'recent', label: 'Plus récentes' },
 ];
 
-// Filtres de la recherche : catégorie, fourchette de prix, tri.
-// value = { category, minPrice, maxPrice, sort } (chaînes, comme dans l'URL)
-export default function Filter({ categories, value, onChange, onReset }) {
-  // Les prix sont appliqués après une courte pause pour ne pas relancer la recherche à chaque touche
-  const [prices, setPrices] = useState({ minPrice: value.minPrice, maxPrice: value.maxPrice });
+export default function Filter({ categories, brands, conditions, value, onChange, onReset }) {
+  const [inputs, setInputs] = useState({
+    minPrice: value.minPrice,
+    maxPrice: value.maxPrice,
+    city: value.city,
+  });
 
   useEffect(() => {
-    setPrices({ minPrice: value.minPrice, maxPrice: value.maxPrice });
-  }, [value.minPrice, value.maxPrice]);
+    setInputs({ minPrice: value.minPrice, maxPrice: value.maxPrice, city: value.city });
+  }, [value.minPrice, value.maxPrice, value.city]);
 
   useEffect(() => {
-    if (prices.minPrice === value.minPrice && prices.maxPrice === value.maxPrice) return undefined;
-    const timer = setTimeout(() => onChange(prices), 400);
+    if (
+      inputs.minPrice === value.minPrice &&
+      inputs.maxPrice === value.maxPrice &&
+      inputs.city === value.city
+    ) {
+      return undefined;
+    }
+    const timer = setTimeout(() => onChange(inputs), 400);
     return () => clearTimeout(timer);
-  }, [prices, value.minPrice, value.maxPrice, onChange]);
+  }, [inputs, value.minPrice, value.maxPrice, value.city, onChange]);
 
-  const hasFilters = value.category || value.minPrice || value.maxPrice || value.sort !== 'relevance';
+  const hasFilters =
+    value.category ||
+    value.brand ||
+    value.condition ||
+    value.minPrice ||
+    value.maxPrice ||
+    value.city ||
+    value.sort !== 'relevance';
 
   return (
     <div className="card flex flex-wrap items-end gap-4 p-4">
@@ -42,6 +56,36 @@ export default function Filter({ categories, value, onChange, onReset }) {
         </select>
       </div>
 
+      <div className="min-w-40 flex-1">
+        <label htmlFor="filter-brand" className="label">Marque</label>
+        <select
+          id="filter-brand"
+          value={value.brand}
+          onChange={(e) => onChange({ brand: e.target.value })}
+          className="input"
+        >
+          <option value="">Toutes les marques</option>
+          {brands.map((b) => (
+            <option key={b.id} value={b.id}>{b.name}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="min-w-40 flex-1">
+        <label htmlFor="filter-condition" className="label">État</label>
+        <select
+          id="filter-condition"
+          value={value.condition}
+          onChange={(e) => onChange({ condition: e.target.value })}
+          className="input"
+        >
+          <option value="">Tous les états</option>
+          {conditions.map((cond) => (
+            <option key={cond.id} value={cond.id}>{cond.name}</option>
+          ))}
+        </select>
+      </div>
+
       <fieldset className="flex items-end gap-2">
         <legend className="label">Prix (€)</legend>
         <input
@@ -50,8 +94,8 @@ export default function Filter({ categories, value, onChange, onReset }) {
           inputMode="decimal"
           aria-label="Prix minimum"
           placeholder="Min"
-          value={prices.minPrice}
-          onChange={(e) => setPrices({ ...prices, minPrice: e.target.value })}
+          value={inputs.minPrice}
+          onChange={(e) => setInputs({ ...inputs, minPrice: e.target.value })}
           className="input w-24"
         />
         <span className="pb-2 text-slate-400">–</span>
@@ -61,11 +105,23 @@ export default function Filter({ categories, value, onChange, onReset }) {
           inputMode="decimal"
           aria-label="Prix maximum"
           placeholder="Max"
-          value={prices.maxPrice}
-          onChange={(e) => setPrices({ ...prices, maxPrice: e.target.value })}
+          value={inputs.maxPrice}
+          onChange={(e) => setInputs({ ...inputs, maxPrice: e.target.value })}
           className="input w-24"
         />
       </fieldset>
+
+      <div className="min-w-36">
+        <label htmlFor="filter-city" className="label">Ville</label>
+        <input
+          id="filter-city"
+          type="text"
+          placeholder="Ex: Paris, Nantes…"
+          value={inputs.city}
+          onChange={(e) => setInputs({ ...inputs, city: e.target.value })}
+          className="input w-36"
+        />
+      </div>
 
       <div className="min-w-40">
         <label htmlFor="filter-sort" className="label">Trier par</label>
