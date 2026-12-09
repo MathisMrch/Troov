@@ -20,6 +20,10 @@ export async function getRecentListings(limit = 12) {
   return request(`/listings?limit=${limit}`);
 }
 
+// GET /recommendations  ->  annonces recommandées pour l'utilisateur connecté
+// Côté backend : requêtes Cypher (centres d'intérêt, vendeurs suivis, amis d'amis…).
+// Chaque annonce porte un champ "reason" expliquant la recommandation.
+// Liste vide si aucun signal : la page d'accueil masque alors la section.
 export async function getBrands() {
   if (USE_MOCK) {
     await mockDelay(100);
@@ -42,24 +46,45 @@ export async function getRecommendations(limit = 4) {
     const me = db.users.find((u) => u._id === userIdFromToken(tokenStorage.get()));
     if (!me) return [];
 
+    // Version simplifiée du score backend (mêmes poids, sans Redis ni prix/fraîcheur)
     const followed = db.follows.filter((f) => f.follower === me._id).map((f) => f.following);
-    const liked = db.likes.filter((l) => l.userId === me._id).map((l) => l.listingId);
+    const likesOf = (userId) => db.likes.filter((l) => l.userId === userId).map((l) => l.listingId);
+    const liked = likesOf(me._id);
+    const likedListings = db.listings.filter((l) => liked.includes(l._id));
+    // Personnes ayant aimé au moins une annonce que j'aime
+    const similar = [...new Set(db.likes.filter((l) => l.userId !== me._id && liked.includes(l.listingId)).map((l) => l.userId))];
 
-    return db.listings
+    const ranked = db.listings
       .filter((l) => l.sellerId !== me._id && !liked.includes(l._id))
       .map((l) => {
-        const fromFollowed = followed.includes(l.sellerId);
-        const fromInterest = me.interests?.includes(l.category);
-        if (!fromFollowed && !fromInterest) return null;
+        const likers = db.likes.filter((x) => x.listingId === l._id).map((x) => x.userId);
+        const social = likers.filter((u) => followed.includes(u)).length;
+        const collab = likers.filter((u) => similar.includes(u)).length;
+        const affinity = likedListings.filter((x) => x.category === l.category).length
+          + likedListings.filter((x) => x.brand === l.brand).length;
+        const parts = {
+          category: me.interests?.includes(l.category) ? 3 : 0,
+          follow: followed.includes(l.sellerId) ? 2 : 0,
+          social: 1.5 * Math.min(social, 2) / 2,
+          collab: 1.5 * Math.min(collab, 3) / 3,
+          affinity: Math.min(affinity, 3) / 3,
+        };
+        const score = Object.values(parts).reduce((a, b) => a + b, 0);
+        if (score === 0) return null;
+        const top = Object.keys(parts).reduce((a, b) => (parts[b] > parts[a] ? b : a));
         const seller = db.users.find((u) => u._id === l.sellerId);
-        const reason = fromFollowed
-          ? `Vendu par ${seller.firstName}, que vous suivez`
-          : `Vous aimez la catégorie ${l.category}`;
-        return { ...withSeller(l), reason, score: (fromFollowed ? 2 : 0) + (fromInterest ? 1 : 0) };
+        const reason = {
+          category: `Vous aimez la catégorie ${l.category}`,
+          follow: `Vendu par ${seller?.firstName}, que vous suivez`,
+          social: `Aimé par ${social} personne${social > 1 ? 's' : ''} que vous suivez`,
+          collab: 'Aimé par des personnes aux goûts proches des vôtres',
+          affinity: 'Proche d’annonces que vous avez aimées ou consultées',
+        }[top];
+        return { ...withSeller(l), reason, score: Math.round(score * 100) / 100 };
       })
       .filter(Boolean)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
+      .sort((a, b) => b.score - a.score);
+    return ranked.slice(0, limit);
   }
   return request(`/recommendations?limit=${limit}`);
 }
