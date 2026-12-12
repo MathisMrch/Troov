@@ -3,7 +3,6 @@ from app.db.neo4j_db import run as cypher
 from app.db.redis_db import r
 from bson import ObjectId
 
-W_PREFERENCE = 2
 W_LIKE = 5
 
 
@@ -16,17 +15,8 @@ def sync_redis():
 
     pipe = r.pipeline(transaction=True)
 
-    # 1. Initialiser les préférences des utilisateurs
-    for user in db.users.find():
-
-        uid = str(user["_id"])
-
-        for cid in user.get("preferences", []):
-            pipe.zincrby(
-                f"user:{uid}:interest:category",
-                W_PREFERENCE,
-                cid
-            )
+    # 1. Les centres d'intérêt déclarés restent dans MongoDB (lus par les recommandations) :
+    #    les ZSET d'intérêt ne contiennent que l'activité (likes, recherches)
 
     # 2. Initialiser les compteurs à zéro
     for product in db.listings.find():
