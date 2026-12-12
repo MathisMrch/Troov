@@ -51,7 +51,6 @@ export default function EditListing() {
       .catch((e) => setError(e.message || 'Annonce introuvable'));
   }, [id]);
 
-  // Préremplissage : les listes renvoient des noms, le formulaire a besoin des ids
   useEffect(() => {
     if (!listing || !categories.length || !brands.length || !conditions.length) return;
     setForm({

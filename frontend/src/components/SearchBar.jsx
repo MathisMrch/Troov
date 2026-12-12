@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
-// Barre de recherche de la navigation : envoie vers /recherche?q=...
-// Sur la page de recherche, les filtres déjà choisis (catégorie, prix, tri) sont conservés.
 export default function SearchBar({ className = '' }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -10,7 +8,6 @@ export default function SearchBar({ className = '' }) {
   const onSearchPage = pathname === '/recherche';
   const [value, setValue] = useState(onSearchPage ? params.get('q') ?? '' : '');
 
-  // Garde le champ synchronisé avec l'URL (retour arrière, lien partagé…)
   useEffect(() => {
     setValue(onSearchPage ? params.get('q') ?? '' : '');
   }, [onSearchPage, params]);

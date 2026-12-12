@@ -1,5 +1,3 @@
-// Cartes grisées affichées pendant le chargement : même grille et même hauteur que
-// ListingGrid / ListingCard, pour que la page ne se décale pas quand les données arrivent.
 export default function ListingGridSkeleton({ count = 4 }) {
   return (
     <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-busy="true">

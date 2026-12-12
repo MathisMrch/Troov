@@ -1,12 +1,7 @@
-// Données fictives initiales, alignées sur le jeu de données des bases
-// (database/init_mongodb.js, init_neo4j.cypher) : mêmes identifiants, mêmes contenus.
-// La forme des objets suit ce que l'API renvoie :
-//  - users / listings / categories -> collections MongoDB (via les serializers du backend)
-//  - follows / likes               -> relations Neo4j (FOLLOWS, LIKES)
 
-const U1 = '64f0000000000000000000a1'; // marie_75
-const U2 = '64f0000000000000000000a2'; // lucas_37
-const U3 = '64f0000000000000000000a3'; // sofia_44
+const U1 = '64f0000000000000000000a1';
+const U2 = '64f0000000000000000000a2';
+const U3 = '64f0000000000000000000a3';
 
 const L1 = '64f0000000000000000000b1';
 const L2 = '64f0000000000000000000b2';
@@ -49,7 +44,7 @@ export const seed = {
       _id: U1,
       username: 'marie_75',
       email: 'marie_75@example.com',
-      password: 'Password123!', // uniquement en mock : le backend stocke un hash scrypt
+      password: 'Password123!',
       firstName: 'Marie',
       lastName: 'Martin',
       bio: 'Je vide mon dressing : robes et chaussures en très bon état.',
@@ -92,7 +87,6 @@ export const seed = {
     listing(L6, U3, 'Sac à main en cuir noir Mango', 45, 'Sacs', 'Mango', 'Très bon état', 'Nantes', 'Fermeture zippée, poche intérieure.'),
   ],
 
-  // (follower)-[:FOLLOWS]->(following)
   follows: [
     { follower: U1, following: U2 },
     { follower: U2, following: U3 },
@@ -100,7 +94,6 @@ export const seed = {
     { follower: U3, following: U2 },
   ],
 
-  // (user)-[:LIKES]->(listing)
   likes: [
     { userId: U1, listingId: L3 },
     { userId: U2, listingId: L1 },

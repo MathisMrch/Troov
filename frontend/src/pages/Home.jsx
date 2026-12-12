@@ -1,14 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { tokenStorage } from '../api/client';
 import { getRecentListings, getRecommendations } from '../api/listings';
 import ListingGrid from '../components/ListingGrid';
 import ListingGridSkeleton from '../components/ListingGridSkeleton';
 import { useAuth } from '../context/AuthContext';
-import { useFavorites } from '../context/FavoritesContext';
-import { displayName } from '../utils';
-
-const PAGE_SIZE = 12;
 
 function Section({ title, subtitle, children, sectionRef }) {
   return (
@@ -45,22 +41,16 @@ function Hero() {
 }
 
 const RECO_COUNT = 4;
-const ALL_SKELETON_COUNT = 8; // cartes grisées de « Toutes les annonces » pendant le chargement
+const ALL_SKELETON_COUNT = 8;
 
 export default function Home() {
-  
   const { user, loading } = useAuth();
-  const { favorites } = useFavorites();
-  // Le token suffit pour lancer les recommandations : inutile d'attendre la réponse de /auth/me
   const token = tokenStorage.get();
-  // null = en cours de chargement ; les deux sections s'affichent ensemble
   const [home, setHome] = useState(null);
 
-  // Les deux requêtes partent en parallèle ; on attend les deux réponses avant d'afficher.
-  // Une erreur sur l'une n'empêche pas d'afficher l'autre.
   useEffect(() => {
     setHome(null);
-    let cancelled = false; // ignore une réponse arrivée après une déconnexion / un changement de compte
+    let cancelled = false;
     Promise.all([
       getRecentListings(100).catch(() => []),
       token ? getRecommendations(RECO_COUNT).catch(() => []) : [],
@@ -70,29 +60,14 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [token, favorites]);
+  }, [token]);
 
   const loadingPage = home === null;
 
-  const handlePageChange = (nextPage) => {
-    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
-    setPage(nextPage);
-    recentSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
   return (
     <div className="space-y-12">
-      {user ? (
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Bonjour {displayName(user)} 👋</h1>
-          <p className="text-slate-500">Voici ce qui pourrait vous intéresser aujourd’hui.</p>
-        </div>
-      ) : (
-        !loading && <Hero />
-      )}
+      {!user && !loading && <Hero />}
 
-      {/* Cartes grisées pendant le chargement, puis les recommandations ;
-          section masquée s'il n'y en a aucune */}
       {token && (loadingPage || home.recommended.length > 0) && (
         <Section
           title="Recommandé pour vous"

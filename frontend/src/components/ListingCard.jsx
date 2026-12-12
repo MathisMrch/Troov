@@ -1,11 +1,9 @@
-//remplacer : import { Link } from 'react-router-dom'; par:
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useFavorites } from '../context/FavoritesContext';
 
 const CATEGORY_STYLES = {
-  // Clés = categories.name dans MongoDB
   Robes: 'from-pink-50 to-rose-100 text-rose-700',
   Chaussures: 'from-sky-100 to-indigo-100 text-indigo-700',
   Vestes: 'from-stone-100 to-yellow-100 text-yellow-800',
@@ -52,7 +50,6 @@ const handleFavorite = async () => {
 
   return (
     <article className="card relative flex flex-col overflow-hidden transition-shadow hover:shadow-md">
-      {/* Emplacement de l'image, remplacée plus tard par listing.images[0] */}
       <div className={`relative flex h-36 items-center justify-center ${image ? '' : `bg-gradient-to-br ${style}`}`}>
         {image ? (
           <img

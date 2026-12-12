@@ -4,7 +4,6 @@ const SIZES = {
   lg: 'h-24 w-24 text-3xl',
 };
 
-// Avatar à initiales (en attendant l'upload de photos de profil)
 export default function Avatar({ user, size = 'md' }) {
   const initials = (
     `${user.firstName?.[0] ?? ''}${user.lastName?.[0] ?? ''}` || user.username?.[0] || ''

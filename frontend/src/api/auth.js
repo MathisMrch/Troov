@@ -1,9 +1,7 @@
-// Authentification — routes FastAPI : /auth/*
 
 import { ApiError, USE_MOCK, mockDelay, request, tokenStorage } from './client';
 import { db, publicUser, save, userIdFromToken } from './mock/db';
 
-// POST /auth/login  ->  { access_token, user }
 export async function login(email, password) {
   if (USE_MOCK) {
     await mockDelay();
@@ -16,7 +14,6 @@ export async function login(email, password) {
   return request('/auth/login', { method: 'POST', body: { email, password }, auth: false });
 }
 
-// POST /auth/register  ->  { access_token, user }
 export async function register(payload) {
   if (USE_MOCK) {
     await mockDelay();
@@ -42,7 +39,6 @@ export async function register(payload) {
   return request('/auth/register', { method: 'POST', body: payload, auth: false });
 }
 
-// GET /auth/me  ->  utilisateur connecté
 export async function getMe() {
   if (USE_MOCK) {
     await mockDelay(100);

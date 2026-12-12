@@ -84,7 +84,6 @@ export default function ListingDetail() {
 
   return (
     <div className="grid gap-8 md:grid-cols-2">
-      {/* Galerie */}
       <div>
         <div className="aspect-square overflow-hidden rounded-2xl bg-slate-100">
           {images.length > 0 ? (
@@ -110,7 +109,6 @@ export default function ListingDetail() {
         )}
       </div>
 
-      {/* Infos */}
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{listing.title}</h1>

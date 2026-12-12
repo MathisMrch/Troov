@@ -4,7 +4,7 @@ import { updateMe } from '../api/users';
 import { FormError } from './AuthCard';
 
 const BIO_MAX = 500;
-const USERNAME_RE = /^[a-z0-9_]{3,20}$/; // même règle qu'à l'inscription
+const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 const TEXT_FIELDS = ['firstName', 'lastName', 'username', 'city', 'bio'];
 
 const formFrom = (profile) => ({
@@ -16,7 +16,6 @@ const formFrom = (profile) => ({
   interests: profile.interests ?? [],
 });
 
-// Ne garde que les champs réellement modifiés (PATCH partiel)
 function changedFields(form, profile) {
   const initial = formFrom(profile);
   const changes = {};
@@ -31,8 +30,6 @@ function changedFields(form, profile) {
   return changes;
 }
 
-// Fenêtre modale (élément <dialog> natif : focus piégé, fermeture avec Échap).
-// profile : profil affiché ; onSaved(updatedUser) est appelé après l'enregistrement.
 export default function EditProfileModal({ profile, onClose, onSaved }) {
   const dialogRef = useRef(null);
   const [form, setForm] = useState(() => formFrom(profile));
@@ -46,7 +43,6 @@ export default function EditProfileModal({ profile, onClose, onSaved }) {
     return () => dialog.close();
   }, []);
 
-  // Catégories lues dans MongoDB (GET /categories)
   useEffect(() => {
     getCategories().then(setCategories).catch(() => setCategories([]));
   }, []);
@@ -131,7 +127,6 @@ export default function EditProfileModal({ profile, onClose, onSaved }) {
           <p className="mt-1 text-right text-xs text-slate-400">{form.bio.length}/{BIO_MAX}</p>
         </div>
 
-        {/* Centres d'intérêt -> users.preferences (MongoDB) et user:{id}:interest:category (Redis) */}
         <fieldset>
           <legend className="label">Centres d’intérêt</legend>
           <div className="flex flex-wrap gap-2">

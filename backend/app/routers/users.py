@@ -1,14 +1,14 @@
 """GET /users/{id}, /users/{id}/listings, /users/{id}/favorites, POST|DELETE /users/{id}/follow"""
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.db.mongo import db
 from app.db.neo4j_db import run as cypher
-from app.routers.recommendations import invalidate_cache
 from app.db.redis_db import r
-from app.routers.auth import W_PREFERENCE, resolve_categories
+from app.routers.auth import resolve_categories
+from app.routers.recommendations import refresh_cache
 from app.schemas.listing import ListingOut
 from app.schemas.user import UserOut, UserProfile, UserUpdate
 from app.security import get_current_user, get_optional_user
@@ -17,7 +17,6 @@ from app.utils import best_effort, to_oid
 
 router = APIRouter(prefix="/users", tags=["users"])
 
-# Neo4j : FOLLOWS et LIKES (User.id et Product.id = _id MongoDB en chaîne)
 PROFILE_Q = """
 MATCH (u:User {id: $id})
 RETURN size([(u)<-[:FOLLOWS]-(x) | x]) AS followers,
@@ -40,19 +39,8 @@ def get_user_or_404(user_id: str) -> dict:
         raise HTTPException(404, "Utilisateur introuvable")
     return doc
 
-def sync_interests(user_id: str, added: set, removed: set):
-    """Aligne les poids Redis sur les centres d'intérêt modifiés et invalide le cache de recommandations."""
-    key = f"user:{user_id}:interest:category"
-    for cid in added:
-        r.zincrby(key, W_PREFERENCE, cid)
-    for cid in removed:
-        if r.zincrby(key, -W_PREFERENCE, cid) <= 0:
-            r.zrem(key, cid)
-    r.delete(f"reco:user:{user_id}")
-
-
 @router.patch("/me", response_model=UserOut, response_model_exclude_none=True)
-def update_me(body: UserUpdate, me: dict = Depends(get_current_user)):
+def update_me(body: UserUpdate, background: BackgroundTasks, me: dict = Depends(get_current_user)):
     changes = body.model_dump(exclude_unset=True)
     to_set, to_unset = {}, {}
 
@@ -89,12 +77,10 @@ def update_me(body: UserUpdate, me: dict = Depends(get_current_user)):
     if doc is None:
         raise HTTPException(404, "Utilisateur introuvable")
 
-    # Projections secondaires : MongoDB reste la référence
     if username_changed:
         best_effort(cypher, RENAME_Q, id=str(me["_id"]), username=username)
-    added, removed = set(new_prefs) - set(old_prefs), set(old_prefs) - set(new_prefs)
-    if added or removed:
-        best_effort(sync_interests, str(me["_id"]), added, removed)
+    if set(new_prefs) != set(old_prefs):
+        refresh_cache(doc, background)
     return user_out(doc, with_email=True)
 
 
@@ -129,151 +115,92 @@ def get_user_favorites(user_id: str):
 
 
 @router.post("/{user_id}/follow", status_code=204)
-def follow_user(user_id: str, me: dict = Depends(get_current_user)):
+def follow_user(user_id: str, background: BackgroundTasks, me: dict = Depends(get_current_user)):
     target = get_user_or_404(user_id)
     if target["_id"] == me["_id"]:
         raise HTTPException(400, "Vous ne pouvez pas vous suivre vous-même")
     cypher(FOLLOW_Q, a=str(me["_id"]), b=str(target["_id"]))
-    invalidate_cache(str(me["_id"]))  # le signal "vendeur suivi" a changé
+    refresh_cache(me, background)
     return Response(status_code=204)
 
 
 @router.delete("/{user_id}/follow", status_code=204)
-def unfollow_user(user_id: str, me: dict = Depends(get_current_user)):
+def unfollow_user(user_id: str, background: BackgroundTasks, me: dict = Depends(get_current_user)):
     target = get_user_or_404(user_id)
     cypher(UNFOLLOW_Q, a=str(me["_id"]), b=str(target["_id"]))
-    invalidate_cache(str(me["_id"]))
+    refresh_cache(me, background)
     return Response(status_code=204)
 
 W_LIKE = 5
 
-ADD_FAVORITE_Q = """ MATCH (u:User {id: $userId})
+ADD_FAVORITE_Q = """
+MATCH (u:User {id: $userId})
 MATCH (p:Product {id: $productId})
 MERGE (u)-[r:LIKES]->(p)
 ON CREATE SET r.likedAt = datetime()
 RETURN p.id AS id
 """
+REMOVE_FAVORITE_Q = """
+MATCH (u:User {id: $userId})-[r:LIKES]->(p:Product {id: $productId})
+DELETE r
+RETURN count(r) AS removed
+"""
 
-REMOVE_FAVORITE_Q = """ MATCH (u:User {id: $userId})-[r:LIKES]->(p:Product {id: $productId})
-DELETE r"""
 
 def get_product_or_404(product_id: str) -> dict:
     oid = to_oid(product_id)
-
-    doc = db.listings.find_one({
-        "_id": oid,
-        "status": "active"
-    }) if oid else None
-
+    doc = db.listings.find_one({"_id": oid, "status": "active"}) if oid else None
     if not doc:
         raise HTTPException(404, "Annonce introuvable")
-
     return doc
 
-@router.post("/me/favorites/{product_id}", status_code=204)
-def add_favorite(
-    product_id: str,
-    me: dict = Depends(get_current_user)
-):
-    product = get_product_or_404(product_id)
 
-    uid = str(me["_id"])
+def sync_like(user_id: str, product: dict, liked: bool):
+    """Projection Redis d'un favori : ensemble des likes, compteur de l'annonce et
+    poids des intérêts (catégorie / marque). Ne fait rien si Redis est déjà à jour."""
     pid = str(product["_id"])
+    changed = r.sadd(f"user:{user_id}:likes", pid) if liked else r.srem(f"user:{user_id}:likes", pid)
+    if not changed:
+        return
+    cat_key, brand_key = f"user:{user_id}:interest:category", f"user:{user_id}:interest:brand"
+    delta = W_LIKE if liked else -W_LIKE
+    pipe = r.pipeline()
+    if liked:
+        pipe.incr(f"listing:{pid}:likes_count")
+    elif int(r.get(f"listing:{pid}:likes_count") or 0) > 0:
+        pipe.decr(f"listing:{pid}:likes_count")
+    pipe.zincrby(cat_key, delta, product["categoryId"])
+    pipe.zincrby(brand_key, delta, product["brandId"])
+    if not liked:
+        pipe.zremrangebyscore(cat_key, "-inf", 0)
+        pipe.zremrangebyscore(brand_key, "-inf", 0)
+    pipe.execute()
 
-    # 1. Ajouter le favori dans Neo4j
-    result = cypher(
-        ADD_FAVORITE_Q,
-        userId=uid,
-        productId=pid
-    )
 
-    if not result:
-        raise HTTPException(
-            409, "Utilisateur ou produit absent de Neo4j"
-        )
+@router.post("/me/favorites/{product_id}", status_code=204)
+def add_favorite(product_id: str, background: BackgroundTasks, me: dict = Depends(get_current_user)):
+    product = get_product_or_404(product_id)
+    uid = str(me["_id"])
 
-    # 2. Ajouter le favori dans Redis
-    added = r.sadd(f"user:{uid}:likes", pid)
+    if not cypher(ADD_FAVORITE_Q, userId=uid, productId=str(product["_id"])):
+        raise HTTPException(409, "Utilisateur ou produit absent de Neo4j")
 
-    # 3. Mettre à jour les scores uniquement
-    # si le favori est nouveau dans Redis
-    if added:
-        r.incr(f"listing:{pid}:likes_count")
-
-        r.zincrby(
-            f"user:{uid}:interest:category",
-            W_LIKE,
-            product["categoryId"]
-        )
-
-        r.zincrby(
-            f"user:{uid}:interest:brand",
-            W_LIKE,
-            product["brandId"]
-        )
-
-        # Invalider le cache des recommandations
-        r.delete(f"reco:user:{uid}")
-
+    best_effort(sync_like, uid, product, True)
+    refresh_cache(me, background)
     return Response(status_code=204)
 
-@router.delete("/me/favorites/{product_id}", status_code=204)
-def remove_favorite(
-    product_id: str,
-    me: dict = Depends(get_current_user)
-):
-    oid = to_oid(product_id)
 
+@router.delete("/me/favorites/{product_id}", status_code=204)
+def remove_favorite(product_id: str, background: BackgroundTasks, me: dict = Depends(get_current_user)):
+    oid = to_oid(product_id)
     if not oid:
         raise HTTPException(400, "Identifiant invalide")
-
     uid = str(me["_id"])
-    pid = str(oid)
 
-    product = db.listings.find_one({"_id": oid})
+    cypher(REMOVE_FAVORITE_Q, userId=uid, productId=str(oid))
 
-    # 1. Supprimer la relation dans Neo4j
-    cypher(
-        REMOVE_FAVORITE_Q,
-        userId=uid,
-        productId=pid
-    )
-
-    # 2. Supprimer le favori dans Redis
-    removed = r.srem(f"user:{uid}:likes", pid)
-
-    # 3. Mettre à jour les scores
-    if removed:
-        count = int(
-            r.get(f"listing:{pid}:likes_count") or 0
-        )
-
-        if count > 0:
-            r.decr(f"listing:{pid}:likes_count")
-
-        if product:
-            category_key = f"user:{uid}:interest:category"
-            brand_key = f"user:{uid}:interest:brand"
-
-            # Diminuer le score de la catégorie
-            r.zincrby(
-                category_key,
-                -W_LIKE,
-             product["categoryId"]
-            )
-
-            # Diminuer le score de la marque
-            r.zincrby(
-            brand_key,
-                -W_LIKE,
-                product["brandId"]
-            )
-
-            # Supprimer les intérêts dont le score est nul ou négatif
-            r.zremrangebyscore(category_key, "-inf", 0)
-            r.zremrangebyscore(brand_key, "-inf", 0)
-
-        # Invalider le cache des recommandations
-        r.delete(f"reco:user:{uid}")
-
+    product = db.listings.find_one({"_id": oid}, {"categoryId": 1, "brandId": 1})
+    if product:
+        best_effort(sync_like, uid, product, False)
+    refresh_cache(me, background)
     return Response(status_code=204)

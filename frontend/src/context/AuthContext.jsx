@@ -8,7 +8,6 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(() => Boolean(tokenStorage.get()));
 
-  // Au chargement, on restaure la session si un token est présent
   useEffect(() => {
     if (!tokenStorage.get()) return;
     authApi

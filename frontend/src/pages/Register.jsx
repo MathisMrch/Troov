@@ -31,7 +31,6 @@ export default function Register() {
   const [submitting, setSubmitting] = useState(false);
   const [categories, setCategories] = useState([]);
 
-  // Catégories lues dans MongoDB (GET /categories)
   useEffect(() => {
     getCategories().then(setCategories).catch(() => setCategories([]));
   }, []);
@@ -115,7 +114,6 @@ export default function Register() {
           </div>
         </div>
 
-        {/* Centres d'intérêt -> users.preferences (MongoDB) et user:{id}:interest:category (Redis) */}
         <fieldset>
           <legend className="label">Centres d’intérêt <span className="font-normal text-slate-400">(facultatif)</span></legend>
           <div className="flex flex-wrap gap-2">

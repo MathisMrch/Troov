@@ -60,7 +60,6 @@ export default function Profile() {
     }
   };
 
-  // PATCH /users/me ne renvoie pas les compteurs : on les conserve
   const handleSaved = (updated) => {
     setProfile((current) => ({ ...current, ...updated }));
     setEditing(false);
