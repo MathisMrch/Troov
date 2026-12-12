@@ -8,29 +8,23 @@ W_LIKE = 5
 
 def sync_redis():
 
-    # Sécurité : ne pas écraser les données existantes
     if r.dbsize() != 0:
         print("Redis n'est pas vide. Synchronisation annulée.")
         return
 
     pipe = r.pipeline(transaction=True)
 
-    # 1. Les centres d'intérêt déclarés restent dans MongoDB (lus par les recommandations) :
-    #    les ZSET d'intérêt ne contiennent que l'activité (likes, recherches)
 
-    # 2. Initialiser les compteurs à zéro
     for product in db.listings.find():
         pid = str(product["_id"])
         pipe.set(f"listing:{pid}:likes_count", 0)
 
-    # 3. Récupérer les favoris depuis Neo4j
     likes = cypher("""
         MATCH (u:User)-[:LIKES]->(p:Product)
         RETURN DISTINCT u.id AS userId,
                         p.id AS productId
     """)
 
-    # 4. Synchroniser les favoris dans Redis
     for like in likes:
 
         uid = like["userId"]

@@ -15,7 +15,6 @@ export function FavoritesProvider({ children }) {
   const [favorites, setFavorites] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Charger les favoris de l'utilisateur connecté
   useEffect(() => {
     let cancelled = false;
 
@@ -41,12 +40,10 @@ export function FavoritesProvider({ children }) {
     };
   }, [user?._id]);
 
-  // Vérifier si un produit est déjà aimé
   const isFavorite = (productId) => {
     return favorites.some((item) => item._id === productId);
   };
 
-  // Ajouter ou supprimer un favori
   const toggleFavorite = async (listing) => {
     if (!user) return;
 

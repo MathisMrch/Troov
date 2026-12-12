@@ -8,12 +8,12 @@ class UserOut(BaseModel):
     """Utilisateur tel que l'attend le frontend (cf. publicUser du mock)."""
     id: str = Field(alias="_id")
     username: str
-    email: Optional[str] = None      # uniquement pour l'utilisateur connecté lui-même
+    email: Optional[str] = None
     firstName: str = ""
     lastName: str = ""
     bio: str = ""
     city: str = ""
-    interests: list[str] = []        # noms de catégories
+    interests: list[str] = []
     createdAt: datetime
 
 

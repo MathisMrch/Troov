@@ -1,4 +1,3 @@
-// Cadre commun aux pages de connexion et d'inscription
 export default function AuthCard({ title, subtitle, children, footer }) {
   return (
     <div className="mx-auto max-w-md py-6">

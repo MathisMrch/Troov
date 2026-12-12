@@ -15,7 +15,6 @@ def now() -> datetime:
 
 
 def to_oid(value) -> ObjectId | None:
-    ## ObjectId depuis une chaîne, ou None si invalide
     try:
         return ObjectId(value)
     except (InvalidId, TypeError):
@@ -23,12 +22,10 @@ def to_oid(value) -> ObjectId | None:
 
 
 def to_float(value) -> float:
-    ## Prix stocké en Decimal128 dans MongoDB -> nombre JSON
     return float(value.to_decimal() if isinstance(value, Decimal128) else value)
 
 
 def best_effort(fn, *args, **kwargs):
-    ## Projection secondaire (Neo4j, Redis) : log si échoue, sans échec de la requête
     try:
         fn(*args, **kwargs)
     except Exception:

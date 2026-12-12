@@ -63,7 +63,6 @@ export default function Navbar() {
           </div>
         )}
       </nav>
-      {/* Sur mobile, la recherche passe sur une deuxième ligne */}
       <div className="px-4 pb-3 md:hidden">
         <SearchBar />
       </div>

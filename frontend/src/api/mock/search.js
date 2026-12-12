@@ -1,5 +1,3 @@
-// Recherche « intelligente » en mode mock : même algorithme que backend/app/search.py
-// (normalisation sans accents, pluriels, préfixes, fautes de frappe, synonymes, pondération).
 
 const WEIGHTS = { title: 3, brand: 3, category: 2.5, condition: 1, city: 1, description: 1 };
 const FUZZY_FACTOR = 0.5;
@@ -45,7 +43,6 @@ const SYNONYM_INDEX = Object.fromEntries(
   Object.entries(SYNONYMS).flatMap(([cat, words]) => words.map((w) => [stem(normalize(w)), cat])),
 );
 
-// Similarité de Ratcliff/Obershelp, comme difflib.SequenceMatcher.ratio() en Python
 function similarity(a, b) {
   const matches = (s1, s2) => {
     if (!s1 || !s2) return 0;
@@ -90,7 +87,6 @@ function scoreListing(tokens, listing) {
   return [matched, total];
 }
 
-// Garde les annonces qui contiennent au moins un mot, triées par pertinence
 export function rank(listings, q) {
   const tokens = [...new Set(tokenize(q))];
   if (!tokens.length) return listings;

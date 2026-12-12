@@ -1,4 +1,3 @@
-// Annonces et recommandations routes FastAPI : /listings, /recommendations
 
 import { ApiError, USE_MOCK, mockDelay, request, tokenStorage } from './client';
 import { db, userIdFromToken } from './mock/db';
@@ -9,7 +8,6 @@ const withSeller = (listing) => {
   return { ...listing, seller: seller && { _id: seller._id, username: seller.username } };
 };
 
-// GET /listings?limit=  ->  annonces les plus récentes
 export async function getRecentListings(arg = {}) {
   const { page = 1, limit = 12 } = typeof arg === 'number' ? { limit: arg } : arg;
 
@@ -35,10 +33,6 @@ export async function getRecentListings(arg = {}) {
   return request(`/listings?page=${page}&limit=${limit}`);
 }
 
-// GET /recommendations  ->  annonces recommandées pour l'utilisateur connecté
-// Côté backend : requêtes Cypher (centres d'intérêt, vendeurs suivis, amis d'amis…).
-// Chaque annonce porte un champ "reason" expliquant la recommandation.
-// Liste vide si aucun signal : la page d'accueil masque alors la section.
 export async function getBrands() {
   if (USE_MOCK) {
     await mockDelay(100);
@@ -61,12 +55,10 @@ export async function getRecommendations(limit = 4) {
     const me = db.users.find((u) => u._id === userIdFromToken(tokenStorage.get()));
     if (!me) return [];
 
-    // Version simplifiée du score backend (mêmes poids, sans Redis ni prix/fraîcheur)
     const followed = db.follows.filter((f) => f.follower === me._id).map((f) => f.following);
     const likesOf = (userId) => db.likes.filter((l) => l.userId === userId).map((l) => l.listingId);
     const liked = likesOf(me._id);
     const likedListings = db.listings.filter((l) => liked.includes(l._id));
-    // Personnes ayant aimé au moins une annonce que j'aime
     const similar = [...new Set(db.likes.filter((l) => l.userId !== me._id && liked.includes(l.listingId)).map((l) => l.userId))];
 
     const ranked = db.listings
@@ -136,7 +128,6 @@ export async function searchListings({
   return request(`/listings/search?${params}`);
 }
 
-// GET /listings/{id}
 export async function getListing(id) {
   if (USE_MOCK) {
     await mockDelay();
@@ -147,7 +138,6 @@ export async function getListing(id) {
   return request(`/listings/${id}`);
 }
 
-// PATCH /listings/{id}  (vendeur uniquement, sauf achat : status -> sold)
 export async function updateListing(id, changes) {
   if (USE_MOCK) {
     await mockDelay();
@@ -159,7 +149,6 @@ export async function updateListing(id, changes) {
   return request(`/listings/${id}`, { method: 'PATCH', body: changes });
 }
 
-// DELETE /listings/{id}  ->  204 (suppression logique côté backend)
 export async function deleteListing(id) {
   if (USE_MOCK) {
     await mockDelay();
@@ -174,7 +163,6 @@ export async function deleteListing(id) {
   return request(`/listings/${id}`, { method: 'DELETE' });
 }
 
-// POST /listings (connecté)
 export async function createListing(data) {
   if (USE_MOCK) throw new ApiError('Publication indisponible en mode mock (VITE_USE_MOCK=false)', 0);
   return request('/listings', { method: 'POST', body: data });

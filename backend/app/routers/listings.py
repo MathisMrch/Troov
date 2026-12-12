@@ -17,10 +17,8 @@ from app.utils import best_effort, now, to_oid
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 
-W_SEARCH = 1  # poids d'un filtre de recherche dans les intérêts (favori : 5, inscription : 2)
+W_SEARCH = 1
 
-# Première consultation -> nouvelle relation (compte dans le signal "affinité"),
-# consultations suivantes -> compteur incrémenté
 VIEWED_Q = """
 MATCH (u:User {id: $uid}), (p:Product {id: $pid})
 OPTIONAL MATCH (u)-[old:VIEWED]->(p)
@@ -65,7 +63,6 @@ def _check_owner(doc: dict, user: dict):
         raise HTTPException(403, "Vous n'êtes pas le vendeur de cette annonce")
 
 
-# route pour recuperer la liste des marques dans mongodb
 @router.get("/brands")
 def get_brands():
     brands = db.brands.find().sort("name", 1)
@@ -78,7 +75,6 @@ def get_brands():
         })
     return resultat
 
-# route pour recuperer la liste des etats dans mongodb
 @router.get("/conditions")
 def get_conditions():
     conditions = db.conditions.find().sort("_id", 1)
@@ -109,7 +105,6 @@ def _record_view(user: dict, listing_id: str):
         warm_cache(user)
 
 
-# route de recherche avec tous les filtres combines
 @router.get("/search", response_model=list[ListingOut], response_model_exclude_none=True)
 def search_listings(
     background: BackgroundTasks,
@@ -127,13 +122,10 @@ def search_listings(
 ):
     filtre = {"status": "active"}
 
-    # Utilisateur connecté qui filtre par catégorie / marque : intérêt renforcé dans Redis.
-    # Seulement sur la première page, pour ne pas compter deux fois la même recherche.
     if user is not None and skip == 0 and (category is not None or brand is not None):
         best_effort(_record_search, str(user["_id"]), category, brand)
         refresh_cache(user, background)
 
-    # requete cypher sur neo4j pour trouver les produits selon la categorie ou la marque
     if category is not None or brand is not None:
         requete_cypher = """
         MATCH (p:Product {status: 'active'})
@@ -143,7 +135,6 @@ def search_listings(
         """
         lignes = neo4j_db.run(requete_cypher, cat_id=category, brand_id=brand)
 
-        # on transforme les id en objectid pour pouvoir chercher dans mongodb
         ids_produits = []
         for ligne in lignes:
             ids_produits.append(ObjectId(ligne["id"]))
@@ -153,7 +144,6 @@ def search_listings(
 
         filtre["_id"] = {"$in": ids_produits}
 
-    # filtre mongodb pour chercher le mot cle dans le titre ou la description
     if q is not None and q.strip() != "":
         mot = re.escape(q.strip())
         filtre["$or"] = [
@@ -161,7 +151,6 @@ def search_listings(
             {"description": {"$regex": mot, "$options": "i"}},
         ]
 
-    # filtre mongodb pour la fourchette de prix
     if minPrice is not None or maxPrice is not None:
         filtre["price"] = {}
         if minPrice is not None:
@@ -169,16 +158,13 @@ def search_listings(
         if maxPrice is not None:
             filtre["price"]["$lte"] = _dec(maxPrice)
 
-    # filtre mongodb pour l etat de l annonce
     if condition is not None:
         filtre["conditionId"] = condition
 
-    # filtre mongodb pour la ville
     if city is not None and city.strip() != "":
         ville = re.escape(city.strip())
         filtre["location.city"] = {"$regex": ville, "$options": "i"}
 
-    # execution de la requete mongodb avec le tri et la limite de resultats
     docs = (
         db.listings.find(filtre)
         .sort(SORTS[sort])

@@ -15,19 +15,17 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
-# Poids d'un mot trouvé dans chaque champ
 WEIGHTS = {"title": 3.0, "brand": 3.0, "category": 2.5, "condition": 1.0, "city": 1.0, "description": 1.0}
-FUZZY_FACTOR = 0.5   # un mot trouvé avec une faute vaut la moitié
-PREFIX_FACTOR = 0.8  # un début de mot vaut un peu moins qu'un mot entier
+FUZZY_FACTOR = 0.5
+PREFIX_FACTOR = 0.8
 FUZZY_MIN_RATIO = 0.8
-SYNONYM_BONUS = 1.0  # le mot désigne aussi la catégorie de l'annonce
+SYNONYM_BONUS = 1.0
 
 STOPWORDS = {
     "a", "au", "aux", "de", "des", "du", "en", "et", "la", "le", "les", "l", "d", "un", "une",
     "pour", "avec", "sans", "sur", "taille", "t", "pointure", "the", "of",
 }
 
-# Mot (normalisé et racinisé) -> nom de catégorie (tel que dans MongoDB)
 SYNONYMS = {
     "Robes": ["robe", "combinaison"],
     "Chaussures": ["chaussure", "basket", "sneaker", "botte", "bottine", "escarpin", "sandale", "mocassin", "tennis"],
@@ -49,7 +47,6 @@ def normalize(text: str) -> str:
 
 
 def stem(word: str) -> str:
-    # Pluriels français simples : robes -> robe, bijoux -> bijou, jeans -> jean
     if len(word) > 3 and word[-1] in "sx":
         return word[:-1]
     return word
@@ -91,8 +88,6 @@ def score_listing(tokens: list[str], listing: dict) -> tuple[int, float]:
     matched, total = 0, 0.0
     for token in tokens:
         best = max(WEIGHTS[f] * _match(token, words) for f, words in fields.items())
-        # Synonyme d'une catégorie : "basket" -> Chaussures. Bonus si le mot est aussi dans le titre,
-        # pour que "jean" classe le pantalon avant la veste en jean.
         if SYNONYM_INDEX.get(token) == listing.get("category"):
             best = max(best, WEIGHTS["category"]) + (SYNONYM_BONUS if best > 0 else 0)
         if best > 0:
@@ -114,7 +109,6 @@ def rank(listings: list[dict], q: str) -> list[dict]:
             scored.append((matched, total, item))
     scored.sort(key=lambda x: (x[0], x[1], x[2]["createdAt"]), reverse=True)
     best_matched = scored[0][0] if scored else 0
-    # Si certaines annonces contiennent tous les mots, on n'affiche que celles-là
     if best_matched == len(tokens):
         scored = [s for s in scored if s[0] == best_matched]
     return [item for _, _, item in scored]

@@ -19,7 +19,6 @@ from app.routers import auth, categories, listings, recommendations, users, cata
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Préchauffage Neo4j en arrière-plan : ne retarde pas le démarrage de l'API
     threading.Thread(target=recommendations.warm_up_neo4j, daemon=True).start()
     yield
 

@@ -5,7 +5,6 @@ import { createListing, getBrands, getConditions } from '../api/listings';
 
 const field = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm';
 
-// Réduit l'image à 800 px max et la convertit en texte (data URL) pour la stocker en base
 const fileToDataUrl = (file) =>
   new Promise((resolve, reject) => {
     const img = new Image();

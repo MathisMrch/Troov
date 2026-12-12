@@ -37,7 +37,6 @@ def create_token(user_id) -> str:
 
 
 def get_optional_user(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict | None:
-    ## Utilisateur du token
     if creds is None:
         return None
     try:

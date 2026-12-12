@@ -17,7 +17,6 @@ from app.utils import best_effort, to_oid
 
 router = APIRouter(prefix="/users", tags=["users"])
 
-# Neo4j : FOLLOWS et LIKES (User.id et Product.id = _id MongoDB en chaîne)
 PROFILE_Q = """
 MATCH (u:User {id: $id})
 RETURN size([(u)<-[:FOLLOWS]-(x) | x]) AS followers,
@@ -78,13 +77,10 @@ def update_me(body: UserUpdate, background: BackgroundTasks, me: dict = Depends(
     if doc is None:
         raise HTTPException(404, "Utilisateur introuvable")
 
-    # Projections secondaires : MongoDB reste la référence
     if username_changed:
         best_effort(cypher, RENAME_Q, id=str(me["_id"]), username=username)
-    # Les centres d'intérêt sont lus dans MongoDB par les recommandations (niveau 1) :
-    # rien à écrire dans Redis, il suffit de recalculer.
     if set(new_prefs) != set(old_prefs):
-        refresh_cache(doc, background)  # doc : préférences à jour
+        refresh_cache(doc, background)
     return user_out(doc, with_email=True)
 
 
@@ -124,7 +120,7 @@ def follow_user(user_id: str, background: BackgroundTasks, me: dict = Depends(ge
     if target["_id"] == me["_id"]:
         raise HTTPException(400, "Vous ne pouvez pas vous suivre vous-même")
     cypher(FOLLOW_Q, a=str(me["_id"]), b=str(target["_id"]))
-    refresh_cache(me, background)  # le signal "vendeur suivi" a changé
+    refresh_cache(me, background)
     return Response(status_code=204)
 
 
@@ -135,7 +131,7 @@ def unfollow_user(user_id: str, background: BackgroundTasks, me: dict = Depends(
     refresh_cache(me, background)
     return Response(status_code=204)
 
-W_LIKE = 5  # poids d'un favori dans les ZSET d'intérêts Redis
+W_LIKE = 5
 
 ADD_FAVORITE_Q = """
 MATCH (u:User {id: $userId})
@@ -175,7 +171,7 @@ def sync_like(user_id: str, product: dict, liked: bool):
         pipe.decr(f"listing:{pid}:likes_count")
     pipe.zincrby(cat_key, delta, product["categoryId"])
     pipe.zincrby(brand_key, delta, product["brandId"])
-    if not liked:  # on retire les intérêts tombés à 0
+    if not liked:
         pipe.zremrangebyscore(cat_key, "-inf", 0)
         pipe.zremrangebyscore(brand_key, "-inf", 0)
     pipe.execute()
@@ -186,7 +182,6 @@ def add_favorite(product_id: str, background: BackgroundTasks, me: dict = Depend
     product = get_product_or_404(product_id)
     uid = str(me["_id"])
 
-    # Neo4j est la référence pour les likes
     if not cypher(ADD_FAVORITE_Q, userId=uid, productId=str(product["_id"])):
         raise HTTPException(409, "Utilisateur ou produit absent de Neo4j")
 

@@ -41,22 +41,16 @@ function Hero() {
 }
 
 const RECO_COUNT = 4;
-const ALL_SKELETON_COUNT = 8; // cartes grisées de « Toutes les annonces » pendant le chargement
+const ALL_SKELETON_COUNT = 8;
 
 export default function Home() {
   const { user, loading } = useAuth();
-  // Le token suffit pour lancer les recommandations : inutile d'attendre la réponse de /auth/me
   const token = tokenStorage.get();
-  // null = en cours de chargement ; les deux sections s'affichent ensemble
   const [home, setHome] = useState(null);
 
-  // Les deux requêtes partent en parallèle ; on attend les deux réponses avant d'afficher.
-  // Une erreur sur l'une n'empêche pas d'afficher l'autre.
-  // Un like ne recharge pas la page : le cœur change de couleur, et le backend recalcule
-  // les recommandations en tâche de fond pour la prochaine visite de l'accueil.
   useEffect(() => {
     setHome(null);
-    let cancelled = false; // ignore une réponse arrivée après une déconnexion / un changement de compte
+    let cancelled = false;
     Promise.all([
       getRecentListings(100).catch(() => []),
       token ? getRecommendations(RECO_COUNT).catch(() => []) : [],
@@ -74,8 +68,6 @@ export default function Home() {
     <div className="space-y-12">
       {!user && !loading && <Hero />}
 
-      {/* Cartes grisées pendant le chargement, puis les recommandations ;
-          section masquée s'il n'y en a aucune */}
       {token && (loadingPage || home.recommended.length > 0) && (
         <Section
           title="Recommandé pour vous"

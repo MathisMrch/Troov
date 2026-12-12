@@ -1,12 +1,9 @@
-// Profils et abonnements — routes FastAPI : /users/*
-// MongoDB : collection users ; Neo4j : relations FOLLOWS et LIKES
 
 import { ApiError, USE_MOCK, mockDelay, request, tokenStorage } from './client';
 import { db, publicUser, save, userIdFromToken } from './mock/db';
 
 const currentUserId = () => userIdFromToken(tokenStorage.get());
 
-// GET /users/{id}  ->  profil + compteurs (followersCount, followingCount, isFollowing)
 export async function getUser(id) {
   if (USE_MOCK) {
     await mockDelay();
@@ -23,12 +20,10 @@ export async function getUser(id) {
   return request(`/users/${id}`);
 }
 
-// PATCH /users/me  ->  utilisateur mis à jour (uniquement les champs modifiés)
 export async function updateMe(changes) {
   return request('/users/me', { method: 'PATCH', body: changes });
 }
 
-// GET /users/{id}/listings  ->  annonces publiées (relation SELLS)
 export async function getUserListings(id) {
   if (USE_MOCK) {
     await mockDelay();
@@ -37,7 +32,6 @@ export async function getUserListings(id) {
   return request(`/users/${id}/listings`);
 }
 
-// GET /users/{id}/favorites  ->  annonces aimées (relation LIKES)
 export async function getUserFavorites(id) {
   if (USE_MOCK) {
     await mockDelay();
@@ -47,7 +41,6 @@ export async function getUserFavorites(id) {
   return request(`/users/${id}/favorites`);
 }
 
-// POST /users/{id}/follow
 export async function followUser(id) {
   if (USE_MOCK) {
     await mockDelay(150);
@@ -61,7 +54,6 @@ export async function followUser(id) {
   return request(`/users/${id}/follow`, { method: 'POST' });
 }
 
-// DELETE /users/{id}/follow
 export async function unfollowUser(id) {
   if (USE_MOCK) {
     await mockDelay(150);
@@ -72,7 +64,6 @@ export async function unfollowUser(id) {
   }
   return request(`/users/${id}/follow`, { method: 'DELETE' });
 }
-// POST /users/me/favorites/{product_id}
 export async function addFavorite(productId) {
   if (USE_MOCK) {
     await mockDelay(150);
@@ -96,7 +87,6 @@ export async function addFavorite(productId) {
   });
 }
 
-// DELETE /users/me/favorites/{product_id}
 export async function removeFavorite(productId) {
   if (USE_MOCK) {
     await mockDelay(150);

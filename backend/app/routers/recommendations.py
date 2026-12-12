@@ -52,23 +52,22 @@ from app.utils import best_effort
 log = logging.getLogger("app")
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
-# Poids de chaque signal (score max théorique = 10)
 WEIGHTS = {
-    "category": 3.0,   # catégorie préférée (x poids normalisé)
-    "follow": 2.0,     # vendeur suivi
-    "social": 1.5,     # aimée par des personnes suivies (plafonné à 2 personnes)
-    "collab": 1.5,     # filtrage collaboratif (plafonné à 3 personnes)
-    "affinity": 1.0,   # proche d'annonces aimées / vues (plafonné à 3 occurrences)
-    "brand": 1.0,      # marque préférée (x poids normalisé)
+    "category": 3.0,
+    "follow": 2.0,
+    "social": 1.5,
+    "collab": 1.5,
+    "affinity": 1.0,
+    "brand": 1.0,
 }
 MAX_PER_CATEGORY = 2
-FALLBACK_PREFS = 2     # sans centre d'intérêt déclaré : nb de catégories de l'historique prises comme niveau 1
-NETWORK_SIGNALS = ("follow", "social", "collab")  # signaux qui placent une annonce au niveau 2
-DISCOVERY_SLOTS = 1    # places réservées hors niveau 1 parmi les annonces affichées
-DISCOVERY_SPARE = 3    # annonces hors niveau 1 gardées en cache (marge si certaines sont vendues)
-CANDIDATES = 100       # nombre d'annonces remontées par Neo4j avant le re-classement
-CACHE_SIZE = 12        # annonces gardées en cache (marge si certaines sont vendues entre-temps)
-CACHE_TTL = 600        # durée de vie du cache, en secondes (10 min)
+FALLBACK_PREFS = 2
+NETWORK_SIGNALS = ("follow", "social", "collab")
+DISCOVERY_SLOTS = 1
+DISCOVERY_SPARE = 3
+CANDIDATES = 100
+CACHE_SIZE = 12
+CACHE_TTL = 600
 
 RECO_Q = """
 MATCH (me:User {id: $uid})
@@ -109,8 +108,6 @@ LIMIT $limit
 """
 
 
-# --------------------------------------------------------------------------- cache Redis
-
 def _cache_key(user_id: str) -> str:
     return f"reco:{user_id}"
 
@@ -141,8 +138,6 @@ def _read_cache(user_id: str) -> list[dict] | None:
 def _write_cache(user_id: str, entries: list[dict]):
     best_effort(r.set, _cache_key(user_id), json.dumps(entries), ex=CACHE_TTL)
 
-
-# --------------------------------------------------------------------------- calcul
 
 def _normalize(pairs: list[tuple[str, float]]) -> dict[str, float]:
     """[(membre, score)] trié décroissant -> {membre: score / score_max} (valeurs entre 0 et 1)."""
@@ -210,14 +205,12 @@ def _compute(user: dict) -> list[dict]:
     """Calcul complet -> [{"id", "reason", "score"}] (CACHE_SIZE annonces max, meilleures d'abord)."""
     uid = str(user["_id"])
 
-    # Préférences Redis en un seul aller-retour ; à défaut, préférences déclarées dans MongoDB
     pipe = r.pipeline()
     pipe.zrevrange(f"user:{uid}:interest:category", 0, -1, withscores=True)
     pipe.zrevrange(f"user:{uid}:interest:brand", 0, -1, withscores=True)
     cat_pairs, brand_pairs = pipe.execute()
     cats, brands = _normalize(cat_pairs), _normalize(brand_pairs)
 
-    # Niveau 1 : centres d'intérêt déclarés ; à défaut, catégories les plus fortes de l'historique
     declared = [int(c) for c in user.get("preferences", [])]
     prefs = declared or [int(c) for c in list(cats)[:FALLBACK_PREFS] if str(c).isdigit()]
 
@@ -225,7 +218,6 @@ def _compute(user: dict) -> list[dict]:
     if not rows:
         return []
 
-    # MongoDB reste la source de vérité : on écarte les annonces désynchronisées / plus actives
     dates = {str(d["_id"]): d["createdAt"] for d in db.listings.find(
         {"_id": {"$in": [ObjectId(row["id"]) for row in rows]}, "status": "active"},
         {"createdAt": 1})}
@@ -250,8 +242,6 @@ def _pick(entries: list[dict], limit: int) -> list[dict]:
     n_top = min(len(top), max(limit - DISCOVERY_SLOTS, 1)) if rest else limit
     return (top[:n_top] + rest)[:limit]
 
-
-# --------------------------------------------------------------------------- préchauffage
 
 def warm_cache(user: dict):
     """Calcule et met en cache les recommandations si elles n'y sont pas déjà.
@@ -279,8 +269,6 @@ def warm_up_neo4j(attempts: int = 30, delay: float = 2.0):
     log.warning("Préchauffage Neo4j abandonné : la première recommandation sera plus lente")
 
 
-# --------------------------------------------------------------------------- route
-
 @router.get("", response_model=list[ListingOut], response_model_exclude_none=True)
 def get_recommendations(limit: int = Query(4, ge=1, le=CACHE_SIZE),
                         user: dict | None = Depends(get_optional_user)):
@@ -295,7 +283,6 @@ def get_recommendations(limit: int = Query(4, ge=1, le=CACHE_SIZE),
     if not entries:
         return []
 
-    # Relecture des annonces : seules celles encore actives, dans l'ordre du cache
     docs = {d["_id"]: d for d in db.listings.find(
         {"_id": {"$in": [ObjectId(e["id"]) for e in entries]}, "status": "active"})}
     kept = _pick([e for e in entries if ObjectId(e["id"]) in docs], limit)
