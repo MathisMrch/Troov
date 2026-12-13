@@ -2,6 +2,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
+from app import affinity
 from app.db.mongo import db
 from app.db.neo4j_db import run as cypher
 from app.routers.recommendations import warm_cache
@@ -54,6 +55,7 @@ def register(body: RegisterIn, background: BackgroundTasks):
         raise HTTPException(409, "Un compte existe déjà avec cet email ou ce nom d’utilisateur")
 
     best_effort(project_new_user, str(doc["_id"]), doc["username"])
+    best_effort(affinity.update_preferences, str(doc["_id"]), prefs, [])
     background.add_task(warm_cache, doc)
     return {"access_token": create_token(doc["_id"]), "user": user_out(doc, with_email=True)}
 

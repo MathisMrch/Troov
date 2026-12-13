@@ -4,6 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from app import affinity
 from app.db.mongo import db
 from app.db.neo4j_db import run as cypher
 from app.db.redis_db import r
@@ -80,8 +81,26 @@ def update_me(body: UserUpdate, background: BackgroundTasks, me: dict = Depends(
     if username_changed:
         best_effort(cypher, RENAME_Q, id=str(me["_id"]), username=username)
     if set(new_prefs) != set(old_prefs):
+        best_effort(affinity.update_preferences, str(me["_id"]),
+                    set(new_prefs) - set(old_prefs), set(old_prefs) - set(new_prefs))
         refresh_cache(doc, background)
     return user_out(doc, with_email=True)
+
+
+def _affinity_list(key: str, collection: str) -> list[dict]:
+    pairs = [(int(m), s) for m, s in r.zrevrange(key, 0, -1, withscores=True)]
+    names = {d["_id"]: d.get("name")
+             for d in db[collection].find({"_id": {"$in": [i for i, _ in pairs]}}, {"name": 1})}
+    return [{"id": i, "name": names.get(i), "score": int(s) if s.is_integer() else s}
+            for i, s in pairs]
+
+
+@router.get("/me/affinities")
+def get_my_affinities(me: dict = Depends(get_current_user)):
+    """Profil d'affinités Redis (lecture seule), trié par score décroissant."""
+    uid = str(me["_id"])
+    return {"categories": _affinity_list(affinity.category_key(uid), "categories"),
+            "brands": _affinity_list(affinity.brand_key(uid), "brands")}
 
 
 @router.get("/{user_id}", response_model=UserProfile, response_model_exclude_none=True)
@@ -174,6 +193,8 @@ def sync_like(user_id: str, product: dict, liked: bool):
     if not liked:
         pipe.zremrangebyscore(cat_key, "-inf", 0)
         pipe.zremrangebyscore(brand_key, "-inf", 0)
+    affinity.queue(pipe, user_id, affinity.A_LIKE if liked else -affinity.A_LIKE,
+                   product["categoryId"], product["brandId"])
     pipe.execute()
 
 

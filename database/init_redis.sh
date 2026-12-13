@@ -97,6 +97,51 @@ r ZINCRBY user:$U5:interest:brand 8 1
 r HSET user:$U5:interest:price avg 380 min 50 max 1150
 
 # -----------------------------------------------------------------------------
+# 3 bis. Profil d'affinités (app/affinity.py) : ZSET user:{id}:affinity:category|brand
+#        Cohérent avec les LIKES (+5) et VIEWED (+1 x viewCount) de init_neo4j.cypher.
+# -----------------------------------------------------------------------------
+# U1 : aime L8 (cat 2, marque 1) et L23 (cat 4, marque 18) ; a vu L3 x2 (cat 1, marque 2), L59 x1 (cat 9, marque 39)
+r ZINCRBY user:$U1:affinity:category 5 2
+r ZINCRBY user:$U1:affinity:category 5 4
+r ZINCRBY user:$U1:affinity:category 2 1
+r ZINCRBY user:$U1:affinity:category 1 9
+r ZINCRBY user:$U1:affinity:brand 5 1
+r ZINCRBY user:$U1:affinity:brand 5 18
+r ZINCRBY user:$U1:affinity:brand 2 2
+r ZINCRBY user:$U1:affinity:brand 1 39
+
+# U2 : aime L1 (cat 1, marque 1) et L19 (cat 3, marque 12) ; a vu L21 x1 (cat 3, marque 13)
+r ZINCRBY user:$U2:affinity:category 6 3
+r ZINCRBY user:$U2:affinity:category 5 1
+r ZINCRBY user:$U2:affinity:brand 5 1
+r ZINCRBY user:$U2:affinity:brand 5 12
+r ZINCRBY user:$U2:affinity:brand 1 13
+
+# U3 : aime L30 (cat 5, marque 22) et L65 (cat 10, marque 41) ; a vu L12 x3 (cat 2, marque 7)
+r ZINCRBY user:$U3:affinity:category 5 5
+r ZINCRBY user:$U3:affinity:category 5 10
+r ZINCRBY user:$U3:affinity:category 3 2
+r ZINCRBY user:$U3:affinity:brand 5 22
+r ZINCRBY user:$U3:affinity:brand 5 41
+r ZINCRBY user:$U3:affinity:brand 3 7
+
+# U4 : aime L16 (cat 3, marque 11) et L73 (cat 11, marque 44) ; a vu L49 x2 (cat 7, marque 33)
+r ZINCRBY user:$U4:affinity:category 5 3
+r ZINCRBY user:$U4:affinity:category 5 11
+r ZINCRBY user:$U4:affinity:category 2 7
+r ZINCRBY user:$U4:affinity:brand 5 11
+r ZINCRBY user:$U4:affinity:brand 5 44
+r ZINCRBY user:$U4:affinity:brand 2 33
+
+# U5 : aime L1 (cat 1, marque 1) et L77 (cat 12, marque 14) ; a vu L25 x1 (cat 4, marque 19)
+r ZINCRBY user:$U5:affinity:category 5 1
+r ZINCRBY user:$U5:affinity:category 5 12
+r ZINCRBY user:$U5:affinity:category 1 4
+r ZINCRBY user:$U5:affinity:brand 5 1
+r ZINCRBY user:$U5:affinity:brand 5 14
+r ZINCRBY user:$U5:affinity:brand 1 19
+
+# -----------------------------------------------------------------------------
 # 4. Compteurs et tendances globales
 # -----------------------------------------------------------------------------
 for i in $(seq 1 84); do

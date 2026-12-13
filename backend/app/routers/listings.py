@@ -5,7 +5,7 @@ from typing import Literal, Optional
 from bson import Decimal128, ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 
-from app import graph_sync
+from app import affinity, graph_sync
 from app.db import neo4j_db
 from app.db.mongo import db
 from app.db.redis_db import r
@@ -93,13 +93,16 @@ def _record_search(user_id: str, category: int | None, brand: int | None):
         pipe.zincrby(f"user:{user_id}:interest:category", W_SEARCH, category)
     if brand is not None:
         pipe.zincrby(f"user:{user_id}:interest:brand", W_SEARCH, brand)
+    affinity.queue(pipe, user_id, affinity.A_SEARCH, category, brand)
     pipe.execute()
 
 
-def _record_view(user: dict, listing_id: str):
-    """Tâche de fond : relation VIEWED dans Neo4j ; à la première consultation,
-    le signal "affinité" change, donc les recommandations sont recalculées."""
+def _record_view(user: dict, listing_id: str, category_id: int, brand_id: int):
+    """Tâche de fond : relation VIEWED dans Neo4j et +A_VIEW au profil d'affinités
+    (à chaque consultation) ; à la première consultation, le signal "affinité" des
+    recommandations change, donc elles sont recalculées."""
     rows = neo4j_db.run(VIEWED_Q, uid=str(user["_id"]), pid=listing_id)
+    best_effort(affinity.add, str(user["_id"]), affinity.A_VIEW, category_id, brand_id)
     if rows and rows[0]["created"]:
         invalidate_cache(str(user["_id"]))
         warm_cache(user)
@@ -194,7 +197,8 @@ def get_listing(listing_id: str, background: BackgroundTasks,
                 user: dict | None = Depends(get_optional_user)):
     doc = _get_or_404(listing_id)
     if user is not None and doc["sellerId"] != user["_id"]:
-        background.add_task(best_effort, _record_view, user, str(doc["_id"]))
+        background.add_task(best_effort, _record_view, user, str(doc["_id"]),
+                            doc["categoryId"], doc["brandId"])
     return listings_out([doc])[0]
 
 
@@ -218,6 +222,8 @@ def create_listing(payload: ListingCreate, user: dict = Depends(get_current_user
     }
     doc["_id"] = db.listings.insert_one(doc).inserted_id
     best_effort(graph_sync.publish_product, str(doc["_id"]), str(user["_id"]),
+                payload.categoryId, payload.brandId)
+    best_effort(affinity.add, str(user["_id"]), affinity.A_PUBLISH,
                 payload.categoryId, payload.brandId)
     return listings_out([doc])[0]
 
