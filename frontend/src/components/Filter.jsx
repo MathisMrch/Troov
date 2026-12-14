@@ -81,7 +81,7 @@ export default function Filter({ categories, brands, conditions, value, onChange
         >
           <option value="">Tous les états</option>
           {conditions.map((cond) => (
-            <option key={cond.id} value={cond.id}>{cond.name}</option>
+            <option key={cond.id} value={cond.id}>{cond.label}</option>
           ))}
         </select>
       </div>
